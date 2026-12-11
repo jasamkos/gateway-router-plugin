@@ -1,0 +1,60 @@
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "claude-haiku-5-5",
+      "object": "model",
+      "created": 0,
+      "owned_by": "Anthropic",
+      "context_window_tokens": 1000000,
+      "input_usd_per_million_tokens": 0.11,
+      "output_usd_per_million_tokens": 0.55,
+      "cache_read_usd_per_million_tokens": 0.011,
+      "cache_write_usd_per_million_tokens": 0.1375
+    },
+    {
+      "id": "gpt-6-astra",
+      "object": "model",
+      "created": 0,
+      "owned_by": "OpenAI",
+      "context_window_tokens": 1050000,
+      "input_usd_per_million_tokens": 10,
+      "output_usd_per_million_tokens": 50,
+      "cache_read_usd_per_million_tokens": 1,
+      "cache_write_usd_per_million_tokens": 12.5
+    },
+    {
+      "id": "deepseek-v4.1-flash",
+      "object": "model",
+      "created": 0,
+      "owned_by": "DeepSeek",
+      "context_window_tokens": 1048576,
+      "input_usd_per_million_tokens": 0.3,
+      "output_usd_per_million_tokens": 1.2,
+      "cache_read_usd_per_million_tokens": 0.3,
+      "cache_write_usd_per_million_tokens": 0
+    },
+    {
+      "id": "glm-5",
+      "object": "model",
+      "created": 0,
+      "owned_by": "Z.ai",
+      "context_window_tokens": 200000,
+      "input_usd_per_million_tokens": 1.2,
+      "output_usd_per_million_tokens": 3.84,
+      "cache_read_usd_per_million_tokens": 0,
+      "cache_write_usd_per_million_tokens": 0
+    },
+    {
+      "id": "qwen3-32b",
+      "object": "model",
+      "created": 0,
+      "owned_by": "Alibaba",
+      "context_window_tokens": 32768,
+      "input_usd_per_million_tokens": 0.18,
+      "output_usd_per_million_tokens": 0.7,
+      "cache_read_usd_per_million_tokens": 0,
+      "cache_write_usd_per_million_tokens": 0
+    }
+  ]
+}

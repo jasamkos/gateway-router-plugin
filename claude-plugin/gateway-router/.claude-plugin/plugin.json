@@ -1,0 +1,8 @@
+{
+  "name": "gateway-router",
+  "version": "0.11.1",
+  "description": "Model routing for the Aiven LLM gateway, with the mode and the push review picked per task: pinned tiers, task-sized effort, a review gate, role agents, task modes and a ledger with a judge",
+  "author": {
+    "name": "Aiven AI Infra"
+  }
+}
