@@ -1,6 +1,6 @@
 # gateway-router
 
-> **limit-router fork:** this plugin also plans around your plan's usage limits and can split work with Codex. See [docs/limit-router.md](../../docs/limit-router.md).
+> **Usage-limit planning:** this plugin can also plan around your plan's usage limits and can split work with Codex. See [docs/limit-router.md](../../docs/limit-router.md).
 
 Claude Code plugin for the Aiven LLM gateway. The model never chooses a model; it chooses a role. Seven role agents each pin a gateway alias, and hooks keep every agent on a pinned model, apply the effort a task was sized at, and in every mode but `direct` keep the main session to dispatching. The user picks the mode and the push review per task.
 
@@ -23,16 +23,16 @@ Contents: [Quick start](#quick-start) · [Everyday commands](#everyday-commands)
 
 2. Install the plugin, in Claude Code:
 
-       /plugin marketplace add elraskoni/limit-router
-       /plugin install gateway-router@limit-router
+       /plugin marketplace add jasamkos/gateway-router-plugin
+       /plugin install gateway-router@aiven-internal-ai-infra
 
 3. Install the mode pane, which lets you pick the mode and the push review per task:
 
-       /plugin install gateway-router-mode@limit-router
+       /plugin install gateway-router-mode@aiven-internal-ai-infra
 
 4. Recommended alongside it, since the roles use it when present (see [Skills from other plugins](#skills-from-other-plugins)):
 
-       /plugin install mattpocock-skills@limit-router
+       /plugin install mattpocock-skills@aiven-internal-ai-infra
 
 5. Set up the project. This is required, once per project:
 
@@ -276,7 +276,7 @@ A session still running 0.10 reads only `.claude/briefs/ACTIVE` and no longer se
 
 ### Moving an old project
 
-A project set up by 0.9.5 or older has a version 1 config with a profile, and keeps working as it did until you rerun `/gateway-router:init` and choose Keep and refresh. That rerun moves it to per-task picking: `solo` becomes start in `direct` with review off, `reviewed` becomes `direct` with review on, `routed` becomes `auto` with review off, and a 0.7.0 setup becomes `auto` with review off. Slots the old profile never had are recommended from the model table. It also rewrites the block in `CLAUDE.local.md`. It stops, and changes nothing, when `.claude/briefs/MODE` or `.claude/briefs/ACTIVE` exists and the old profile was not `routed`, when `.claude/briefs/REVIEW` exists, or when `.claude/briefs/review.json` exists and the old profile was not `reviewed`: those files are not ours. Update the pane too (`/plugin update gateway-router-mode@limit-router`): an older pane has no `direct` button and no review switch. Update `gateway-router` first, then the pane, then restart. Keep that order: a newer pane on an older core writes a session's review choice where the older core does not read it.
+A project set up by 0.9.5 or older has a version 1 config with a profile, and keeps working as it did until you rerun `/gateway-router:init` and choose Keep and refresh. That rerun moves it to per-task picking: `solo` becomes start in `direct` with review off, `reviewed` becomes `direct` with review on, `routed` becomes `auto` with review off, and a 0.7.0 setup becomes `auto` with review off. Slots the old profile never had are recommended from the model table. It also rewrites the block in `CLAUDE.local.md`. It stops, and changes nothing, when `.claude/briefs/MODE` or `.claude/briefs/ACTIVE` exists and the old profile was not `routed`, when `.claude/briefs/REVIEW` exists, or when `.claude/briefs/review.json` exists and the old profile was not `reviewed`: those files are not ours. Update the pane too (`/plugin update gateway-router-mode@aiven-internal-ai-infra`): an older pane has no `direct` button and no review switch. Update `gateway-router` first, then the pane, then restart. Keep that order: a newer pane on an older core writes a session's review choice where the older core does not read it.
 
 ### Rolling back to 0.9.5
 

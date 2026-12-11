@@ -3,6 +3,6 @@
   "version": "0.12.0",
   "description": "Role routing for Claude Code with usage-limit-aware planning: pinned tiers, task-sized effort, a review gate, role agents, task modes, a ledger with a judge, and an approved Claude/Codex split that follows what each plan has left",
   "author": {
-    "name": "elraskoni (based on Aiven AI Infra gateway-router)"
+    "name": "Aiven AI Infra"
   }
 }
