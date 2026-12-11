@@ -7,6 +7,9 @@
 //        [--model-info FILE] [--dry-run [--options]] [--force]
 //   node render.mjs --project DIR --backend native [--default-mode ...] [--review ...] [--preset recommended] [slot flags] [--dry-run]
 //   node render.mjs --project DIR --remove
+// limit-router: --codex on|off approves Codex (the user's ChatGPT plan) for handoffs, --codex-model names its model,
+// --ntfy <topic>|off sets phone notifications, --status-line on|off installs the usage status line (default on).
+// A rerun keeps each of these unless its flag is given.
 // The mode and the push review are picked per task; the config only holds what a new session starts with.
 // A rerun keeps the stored start mode and review unless a flag gives them. A version 1 config (it has a profile)
 // moves to version 2 with MIGRATED_PROFILE below.
@@ -33,11 +36,12 @@ import {
   readConfig,
 } from "../../hooks/common.mjs";
 import { writeShim, SHIM_HEADER } from "../../hooks/ledger.mjs";
+import { writeToolShims, shimFile, isOurToolShim, TOOL_SHIMS } from "../../hooks/shims.mjs";
 import { normalize, priced } from "./models.mjs";
 import { perTaskBlock, EFFORT_RUBRIC, START, END } from "./block.mjs";
 
 const SLOTS = ["main", ...ROLES];
-const VALUE_FLAGS = ["project", "base-url", "backend", "gates", "default-mode", "review", "preset", "model-info", ...SLOTS];
+const VALUE_FLAGS = ["project", "base-url", "backend", "gates", "default-mode", "review", "preset", "model-info", "codex", "codex-model", "ntfy", "status-line", ...SLOTS];
 const BACKENDS = ["gateway", "native"];
 const NATIVE_TIERS = ["opus", "sonnet", "haiku", "fable"];
 const BOOLEAN_FLAGS = ["dry-run", "force", "remove", "options"];
@@ -71,7 +75,8 @@ const NATIVE_BUILT_IN = {
   "main-edits": ["sonnet"],
   architect: ["fable"],
   reasoner: ["opus"],
-  builder: ["haiku"],
+  // Code worth keeping is written on sonnet; haiku only reads and fills patterns.
+  builder: ["sonnet"],
   "cross-reviewer": ["fable"],
   judge: ["opus"],
   "bulk-reader": ["haiku"],
@@ -98,6 +103,8 @@ const localPaths = () => [
   ".claude/gateway-router.json",
   ".claude/briefs/",
   ".claude/ledger.mjs",
+  ".claude/handoff.mjs",
+  ".claude/usage-status.mjs",
   "CLAUDE.local.md",
 ];
 const EXCLUDE_HEADER = "# gateway-router: local Claude Code setup, not shared";
@@ -287,7 +294,21 @@ function resolve(args, config, info) {
     }
   }
   if (args.options && !info && backend === "gateway") fail("--options needs --model-info, to list aliases this gateway serves");
-  return { backend, defaultMode, review, gates, models, sources, otherMain: otherMain(defaultMode, info, backend), launcher: launcherSets(backend, defaultMode, args["base-url"]) };
+  return { backend, defaultMode, review, gates, models, sources, otherMain: otherMain(defaultMode, info, backend), launcher: launcherSets(backend, defaultMode, args["base-url"]), ...limitChoices(args, config) };
+}
+
+// limit-router's choices: which providers may run work, phone notifications, and the usage status line.
+// Nothing runs on Codex unless the user said yes here; a rerun keeps the earlier answer.
+function limitChoices(args, config) {
+  const prior = config?.providers?.codex ?? {};
+  const approved = args.codex ? oneOf("codex", args.codex, ["on", "off"]) === "on" : prior.approved === true;
+  const model = args["codex-model"] ?? (typeof prior.model === "string" ? prior.model : null);
+  if (model !== null && !/^[A-Za-z0-9._:-]{1,64}$/.test(model)) fail(`--codex-model "${model}" is not a model name`);
+  if (args["codex-model"] && !approved) fail("--codex-model needs --codex on");
+  const ntfy = args.ntfy === undefined ? (config?.notify?.ntfy ?? null) : args.ntfy === "off" ? null : args.ntfy;
+  if (ntfy !== null && !/^[A-Za-z0-9_-]{6,64}$/.test(ntfy)) fail(`--ntfy must be a topic of 6 to 64 letters, digits, - or _, or off; got "${ntfy}"`);
+  const statusLine = oneOf("status-line", args["status-line"] ?? (config?.statusLine?.installed === false ? "off" : "on"), ["on", "off"]);
+  return { providers: { claude: { approved: true }, codex: { approved, model: approved ? model : null } }, ntfy, statusLine };
 }
 
 // A session aiven-ai-gateway launched has the gateway's url and a blank token (models.mjs reads its key file).
@@ -334,7 +355,7 @@ function otherMain(defaultMode, info, backend) {
 }
 
 function printPlan(plan, info, withOptions) {
-  for (const [label, value] of [["backend", plan.backend], ["start mode", plan.defaultMode], ["review", plan.review], ["gates", plan.gates]]) {
+  for (const [label, value] of [["backend", plan.backend], ["start mode", plan.defaultMode], ["review", plan.review], ["gates", plan.gates], ["codex", plan.providers.codex.approved ? `approved${plan.providers.codex.model ? ` (${plan.providers.codex.model})` : " (its default model)"}` : "not approved"], ["notify", plan.ntfy ? `ntfy topic ${plan.ntfy}` : "off"], ["usage line", plan.statusLine]]) {
     console.log(`${label.padEnd(10)} ${value}`);
   }
   // The session's own model is not init's to set when the launcher set it.
@@ -495,6 +516,27 @@ function planSettings(project, { backend, gates, launcher }, baseUrl, ids, owned
   return { path, text: Object.keys(next).length ? JSON.stringify(next, null, 2) + "\n" : null, written, displaced, earlier };
 }
 
+// The usage status line (limit-router): the only place Claude Code reports the plan's usage. A status line the
+// project or the user had is kept: its command is recorded and the usage script runs it first.
+const ourStatusCommand = (project) => `node "${shimFile(project, "usage-status.mjs").replace(/\\/g, "/")}"`;
+const isOurStatusLine = (line) => isObject(line) && typeof line.command === "string" && line.command.includes("usage-status.mjs");
+
+// settings is the local settings object about to be written; returns it with the statusLine set or released,
+// and the record for the config.
+function planStatusLine(project, plan, config, settings) {
+  const prior = isObject(config?.statusLine) ? config.statusLine : {};
+  const local = settings.statusLine;
+  const { statusLine: _drop, ...rest } = settings;
+  const restored = prior.localBefore ? { ...rest, statusLine: prior.localBefore } : rest;
+  if (plan.statusLine === "off") return { settings: isOurStatusLine(local) ? restored : settings, record: { installed: false } };
+  if (isOurStatusLine(local)) return { settings: { ...rest, statusLine: { ...local, command: ourStatusCommand(project) } }, record: { ...prior, installed: true } };
+  const shared = readSettings(join(project, ".claude", "settings.json")).statusLine;
+  const user = readJson(join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "settings.json"))?.statusLine;
+  const wrapped = [local, shared, user].find((line) => isObject(line) && line.type === "command" && typeof line.command === "string" && !isOurStatusLine(line))?.command ?? null;
+  if (wrapped) note(`kept your status line: the usage line runs "${wrapped}" and adds the budget after it`);
+  return { settings: { ...rest, statusLine: { type: "command", command: ourStatusCommand(project) } }, record: { installed: true, wrapped, localBefore: local ?? null } };
+}
+
 const shimPath = (project) => join(project, ".claude", "ledger.mjs");
 const isOurShim = (path) => readFileSync(path, "utf8").startsWith(SHIM_HEADER);
 
@@ -502,7 +544,7 @@ const isOurShim = (path) => readFileSync(path, "utf8").startsWith(SHIM_HEADER);
 function writeConfig(project, plan, windows, env) {
   const path = configPath(project);
   const { profile: _old, ...kept } = readConfig(project) ?? {};
-  const config = { ...kept, version: 2, backend: plan.backend, defaultMode: plan.defaultMode, review: plan.review, gates: plan.gates, models: plan.models, windows, env: env.written, envBefore: env.earlier, displaced: env.displaced };
+  const config = { ...kept, version: 2, backend: plan.backend, defaultMode: plan.defaultMode, review: plan.review, gates: plan.gates, models: plan.models, windows, env: env.written, envBefore: env.earlier, displaced: env.displaced, providers: plan.providers, notify: plan.ntfy ? { ...(kept.notify ?? {}), ntfy: plan.ntfy } : undefined, statusLine: env.statusLine };
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, JSON.stringify(config, null, 2) + "\n");
   console.log(path);
@@ -625,8 +667,10 @@ function remove(project) {
     else note(`left ${path}: it has no gateway-router marker; delete it yourself if init wrote it`);
   }
   if (existsSync(shimPath(project)) && isOurShim(shimPath(project))) drop(shimPath(project));
+  for (const name of Object.keys(TOOL_SHIMS)) if (isOurToolShim(shimFile(project, name))) drop(shimFile(project, name));
   if (savedSettings) {
-    const { env = {}, ...rest } = savedSettings;
+    const unstatused = planStatusLine(project, { statusLine: "off" }, config, savedSettings).settings;
+    const { env = {}, ...rest } = unstatused;
     const kept = release(env, owned, displaced);
     const settings = Object.keys(kept).length ? { ...rest, env: kept } : rest;
     if (Object.keys(settings).length === 0) drop(settingsPath);
@@ -711,6 +755,11 @@ writeAgents(args.project, ids.roles, helperModel);
 // this version's marker say the setup is a newer one whose config was lost. Keys in the shared settings are
 // moved only when its block is in the shared CLAUDE.md too: any other shared key is the team's.
 const env = planSettings(args.project, plan, args["base-url"], ids, ownedEnv(config, legacy && !hasGenerated), ourStrings(config?.displaced));
+{
+  const status = planStatusLine(args.project, plan, config, env.text === null ? {} : JSON.parse(env.text));
+  env.statusLine = status.record;
+  env.text = Object.keys(status.settings).length ? JSON.stringify(status.settings, null, 2) + "\n" : null;
+}
 writeConfig(args.project, plan, windows, env);
 if (!config && sharedBlock && plan.backend === "gateway") moveEnvOutOfSharedSettings(args.project);
 if (env.text !== null) {
@@ -722,6 +771,11 @@ if (env.text !== null) {
   console.log(`removed ${env.path}`);
 }
 console.log(writeShim(args.project));
+{
+  const shims = writeToolShims(args.project);
+  for (const path of shims.written) console.log(path);
+  for (const skipped of shims.skipped) note(skipped);
+}
 writeClaudeMd(args.project, plan);
 excludeFromGit(args.project);
 effortNotes(plan, info);

@@ -1,10 +1,11 @@
 // PreToolUse gate: main session may not pull a large file whole into context.
 // Redirects to the bulk-reader agent. Subagents exempt.
 import { readFileSync, existsSync } from "node:fs";
-import { readInput, skipGates, block } from "./common.mjs";
+import { readInput, skipGates, block, isShellTool } from "./common.mjs";
 
 const MIN_LINES = Number(process.env.GATEWAY_ROUTER_MIN_LINES) || 350;
-const READERS = new Set(["cat", "head", "tail", "less", "more"]);
+// PowerShell's Get-Content and its aliases read a file whole unless a count is given.
+const READERS = new Set(["cat", "head", "tail", "less", "more", "get-content", "gc", "type"]);
 const SEGMENT_SEPARATORS = /\|\||&&|;/;
 
 function lineCount(path) {
@@ -46,7 +47,13 @@ function targetedCount(words) {
 function bigFileFromSegment(segment) {
   if (segment.includes("|")) return null;
   const words = segment.trim().split(/\s+/).filter(Boolean).map(stripQuotes);
-  if (!READERS.has(words[0])) return null;
+  const reader = (words[0] ?? "").toLowerCase();
+  if (!READERS.has(reader)) return null;
+  if (["get-content", "gc", "type"].includes(reader)) {
+    const at = words.findIndex((w) => /^-(TotalCount|Head|Tail|First|Last)$/i.test(w));
+    if (at !== -1 && /^\d+$/.test(words[at + 1] ?? "")) return Number(words[at + 1]) <= MIN_LINES ? null : psTarget(words);
+    return psTarget(words);
+  }
 
   if (words[0] === "head" || words[0] === "tail") {
     const n = targetedCount(words);
@@ -57,6 +64,12 @@ function bigFileFromSegment(segment) {
   }
 
   const files = words.slice(1).filter((w) => !w.startsWith("-") && !/^\d+$/.test(w));
+  return files.find((f) => lineCount(f) > MIN_LINES) ?? null;
+}
+
+function psTarget(words) {
+  const at = words.findIndex((w) => /^-(Path|LiteralPath)$/i.test(w));
+  const files = at !== -1 ? [words[at + 1]] : words.slice(1).filter((w, i, all) => !w.startsWith("-") && !/^-/.test(all[i - 1] ?? "") && !/^\d+$/.test(w));
   return files.find((f) => lineCount(f) > MIN_LINES) ?? null;
 }
 
@@ -72,7 +85,7 @@ function bigFileFromBash(input) {
 const input = readInput();
 if (skipGates(input)) process.exit(0);
 
-const path = input.tool_name === "Read" ? bigFileFromRead(input) : input.tool_name === "Bash" ? bigFileFromBash(input) : null;
+const path = input.tool_name === "Read" ? bigFileFromRead(input) : isShellTool(input.tool_name) ? bigFileFromBash(input) : null;
 if (!path) process.exit(0);
 
 block([

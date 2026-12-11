@@ -21,6 +21,10 @@ export function readInput() {
   }
 }
 
+// The tools that run a shell command in tool_input.command: Bash everywhere, PowerShell on Windows.
+export const SHELL_TOOLS = ["Bash", "PowerShell"];
+export const isShellTool = (name) => SHELL_TOOLS.includes(name);
+
 export function isSubagent(input) {
   return Boolean(input?.agent_id);
 }

@@ -1,8 +1,8 @@
 // PreToolUse gate: main session dispatches, it does not edit code or its own Claude Code setup.
 // Redirects to the builder agent. Docs and other config stay editable. Subagents exempt.
-// A guardrail against drift, not a sandbox: a shell command it does not parse still writes.
+// A guardrail against drift, not a sandbox: a shell command it does not parse still writes. Bash and PowerShell alike.
 import { basename, extname } from "node:path";
-import { readInput, skipGates, gatesInactive, projectDir, isPerTask, choiceOf, sessionOf, block } from "./common.mjs";
+import { readInput, skipGates, gatesInactive, projectDir, isPerTask, choiceOf, sessionOf, block, isShellTool } from "./common.mjs";
 
 const CODE_EXTS = new Set([
   ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".rs", ".java", ".kt", ".scala",
@@ -11,6 +11,7 @@ const CODE_EXTS = new Set([
 ]);
 const CODE_BASENAMES = new Set(["makefile", "dockerfile", "justfile", "rakefile", "gemfile", "procfile"]);
 const SEGMENT_SEPARATORS = /\|\||&&|;|\|/;
+const PS_WRITE = /\b(Set-Content|Add-Content|Out-File|New-Item|Copy-Item|Move-Item|sc|ac)\b|::(WriteAll|AppendAll)/i;
 
 function isCodePath(p) {
   if (!p) return false;
@@ -64,6 +65,8 @@ function guardedPathFromBash(cmd) {
   }
 
   if (cmd.includes(".write(")) return tokens.find((t) => isGuardedPath(t)) ?? null;
+  // PowerShell: a writing cmdlet or .NET file call, with the target anywhere among its words.
+  if (PS_WRITE.test(cmd)) return tokens.map((t) => t.replace(/[(),]/g, "")).map(stripQuotes).find((t) => isGuardedPath(t)) ?? null;
   return null;
 }
 
@@ -76,7 +79,7 @@ const skip = skipGates(input);
 if (skip && !perTask) process.exit(0);
 
 const path =
-  input.tool_name === "Bash"
+  isShellTool(input.tool_name)
     ? guardedPathFromBash(String(input.tool_input?.command ?? ""))
     : input.tool_input?.file_path ?? input.tool_input?.notebook_path ?? "";
 if (!isGuardedPath(path)) process.exit(0);
