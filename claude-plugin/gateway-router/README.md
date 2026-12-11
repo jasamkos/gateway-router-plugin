@@ -1,5 +1,7 @@
 # gateway-router
 
+> **limit-router fork:** this plugin also plans around your plan's usage limits and can split work with Codex. See [docs/limit-router.md](../../docs/limit-router.md).
+
 Claude Code plugin for the Aiven LLM gateway. The model never chooses a model; it chooses a role. Seven role agents each pin a gateway alias, and hooks keep every agent on a pinned model, apply the effort a task was sized at, and in every mode but `direct` keep the main session to dispatching. The user picks the mode and the push review per task.
 
 The companion pane is `gateway-router-mode` ([its README](../gateway-router-mode/README.md)). Each plugin's version is in its `.claude-plugin/plugin.json`.

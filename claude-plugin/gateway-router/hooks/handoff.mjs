@@ -53,7 +53,10 @@ function codexCommand(args) {
 function runCodex(project, args, prompt, outFile) {
   const { bin, shell } = codexCommand(args);
   const timeout = (Number(process.env.GATEWAY_ROUTER_HANDOFF_TIMEOUT_S) || DEFAULT_TIMEOUT_S) * 1000;
-  const r = spawnSync(bin, [...args, "--output-last-message", outFile, "-"], { cwd: project, input: prompt, encoding: "utf8", timeout, shell, maxBuffer: 64 * 1024 * 1024 });
+  // Through a shell Node joins the arguments unquoted, so a path with a space would split. Windows paths
+  // cannot hold a double quote, so quoting them is safe.
+  const quote = (arg) => (shell && /[\s&()^|<>"]/.test(arg) ? `"${arg}"` : arg);
+  const r = spawnSync(quote(bin), [...args, "--output-last-message", outFile, "-"].map(quote), { cwd: project, input: prompt, encoding: "utf8", timeout, shell, maxBuffer: 64 * 1024 * 1024 });
   if (r.error?.code === "ENOENT") fail("the codex CLI was not found. Install it (npm install -g @openai/codex) and sign in (codex login), or set GATEWAY_ROUTER_CODEX_BIN.");
   if (r.error?.code === "ETIMEDOUT") fail(`codex did not finish within ${timeout / 1000}s (GATEWAY_ROUTER_HANDOFF_TIMEOUT_S)`);
   const last = existsSync(outFile) ? readFileSync(outFile, "utf8").trim() : "";
