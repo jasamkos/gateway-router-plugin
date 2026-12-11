@@ -3,7 +3,8 @@
 // when init recorded one, followed by a short budget entry.
 // Init points the project's statusLine at the shim .claude/usage-status.mjs, which imports main from here.
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
+import { join, delimiter } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readConfig } from "./common.mjs";
 import { claudeFromStatus, saveClaudeUsage, budgets, levelOf, budgetSettings } from "./budget.mjs";
@@ -18,6 +19,18 @@ function shortEntry(claude, settings) {
   return `claude 5h ${Math.round(five.pct)}%${at ? ` ↻${at}` : ""} (${level})`;
 }
 
+// Git Bash on Windows: the one Claude Code is told to use, else the one beside git on PATH (bin/bash.exe, never
+// System32's bash.exe, which is WSL), else the default install.
+export function gitBash(env = process.env) {
+  const candidates = [];
+  if (env.CLAUDE_CODE_GIT_BASH_PATH) candidates.push(env.CLAUDE_CODE_GIT_BASH_PATH);
+  for (const dir of (env.PATH ?? env.Path ?? "").split(delimiter).filter(Boolean)) {
+    if (existsSync(join(dir, "git.exe"))) candidates.push(join(dir, "..", "bin", "bash.exe"), join(dir, "..", "usr", "bin", "bash.exe"));
+  }
+  candidates.push("C:\\Program Files\\Git\\bin\\bash.exe");
+  return candidates.find((c) => existsSync(c)) ?? null;
+}
+
 export function statusLine(raw, nowMs = Date.now()) {
   let status = null;
   try {
@@ -30,7 +43,11 @@ export function statusLine(raw, nowMs = Date.now()) {
   const parts = [];
   const wrapped = typeof config?.statusLine?.wrapped === "string" ? config.statusLine.wrapped : null;
   if (wrapped) {
-    const r = spawnSync(wrapped, { shell: true, input: raw, encoding: "utf8", timeout: WRAPPED_TIMEOUT_MS, cwd: project });
+    const opts = { input: raw, encoding: "utf8", timeout: WRAPPED_TIMEOUT_MS, cwd: project };
+    // Claude Code runs status lines through Git Bash on Windows, so the user's line (~, $HOME, a .sh path) is
+    // run there too; cmd.exe is only the fallback when no Git Bash is found.
+    const bash = process.platform === "win32" ? gitBash() : null;
+    const r = bash ? spawnSync(bash, ["-c", wrapped], opts) : spawnSync(wrapped, { ...opts, shell: true });
     const text = (r.stdout ?? "").trimEnd();
     if (text) parts.push(text);
   }

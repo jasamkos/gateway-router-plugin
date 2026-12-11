@@ -27,7 +27,8 @@ import {
   sessionOf,
 } from "./common.mjs";
 import { EFFORTS, activePath, load, findTask, taskIdFromPrompt, effortFor } from "./ledger.mjs";
-import { budgets, describe } from "./budget.mjs";
+import { budgets } from "./budget.mjs";
+import { budgetHold } from "./budget-hold.mjs";
 
 const PURPOSE = {
   architect: "design, spec, plan",
@@ -198,34 +199,8 @@ const taskId = taskIdFromPrompt(toolInput.prompt);
 const task = taskId ? ledgerTask(cwd, sessionOf(input), taskId) : null;
 const builds = isRole ? role === "builder" || role === "boilerplate-writer" : Boolean(task);
 const claudeLevel = budget.claude.level;
-const codexRoom = budget.codex && !["low", "exhausted"].includes(budget.codex.level);
-const handoff = taskId ? `node .claude/handoff.mjs codex --task ${taskId}` : `node .claude/handoff.mjs codex --prompt-file <file with the full task>`;
-if (enforce && builds && task?.provider === "codex") {
-  block(
-    budget.codex?.level === "exhausted"
-      ? [`BUDGET GATE: task ${taskId} is assigned to Codex, and Codex is ${describe(budget.codex)}.`,
-         `Either build it here (node .claude/ledger.mjs provider ${taskId} claude, then dispatch again), or record the state (node .claude/ledger.mjs next "…"), pause (node .claude/ledger.mjs pause) and stop until Codex resets.`]
-      : budget.codex
-      ? [`BUDGET GATE: task ${taskId} is assigned to Codex.`, `Run: ${handoff}`, `Its ledger check decides whether it is done. To build it here instead: node .claude/ledger.mjs provider ${taskId} claude`]
-      : [`BUDGET GATE: task ${taskId} is assigned to Codex, which is not approved in this project.`, `Ask the user to approve it (rerun /gateway-router:init), or: node .claude/ledger.mjs provider ${taskId} claude`],
-  );
-}
-if (enforce && builds && task?.provider !== "claude" && ["low", "exhausted"].includes(claudeLevel)) {
-  if (codexRoom) {
-    block([
-      `BUDGET GATE: Claude is ${describe(budget.claude)}; Codex is ${describe(budget.codex)}.`,
-      `Hand this build to Codex: ${handoff}`,
-      `Then record where things stand (node .claude/ledger.mjs next "…") so the work survives the limit.`,
-      `To build it on Claude anyway: node .claude/ledger.mjs provider <id> claude, or the user sets GATEWAY_ROUTER_ALLOW_ANY_AGENT=1.`,
-    ]);
-  }
-  if (claudeLevel === "exhausted") {
-    block([
-      `BUDGET GATE: Claude is ${describe(budget.claude)}, and ${budget.codex ? `Codex is ${describe(budget.codex)}` : "Codex is not approved"}.`,
-      `Record the state (node .claude/ledger.mjs next "…"), pause (node .claude/ledger.mjs pause), and stop. Claude Code continues after the reset.`,
-    ]);
-  }
-}
+const hold = budgetHold({ cwd, role, isRole, task, taskId, budget });
+if (hold) block(hold);
 
 // Effort the dispatcher passed stays. Otherwise the ledger task sizes its builder (or an outside agent
 // doing a builder's job), and an outside agent falls back to its route. Other roles keep their own default.

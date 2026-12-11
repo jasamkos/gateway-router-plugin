@@ -572,7 +572,7 @@ export function resumeView(ledger, path, budget = []) {
   const lines = [
     `# Resume here: ${ledger.goal}`,
     `Mode: ${ledger.mode}. Brief: ${ledger.brief} (read it before dispatching). Ledger: ${path}`,
-    ...(ledger.paused ? [`Paused until ${ledger.paused.until} (${ledger.paused.reason}). Once the budget is back: node .claude/ledger.mjs unpause`] : []),
+    ...(activePause(ledger) ? [`Paused until ${ledger.paused.until} (${ledger.paused.reason}). Once the budget is back: node .claude/ledger.mjs unpause`] : []),
     `Tasks: ${ledger.tasks.map((t) => `${t.id} [${t.status}]`).join(", ") || "none yet"}`,
     ...(budget.length ? ["", "## Budget", ...budget] : []),
     "",
@@ -612,8 +612,9 @@ function setProvider(path, id, provider) {
   return update(path, (ledger) => {
     const task = findTask(ledger, id) ?? fail(`no task ${id}`);
     if (isReviewTask(task)) fail(`${id} is a review gate; the cross-reviewer settles it (it runs Codex's review when Codex is approved)`);
-    if (task.provider === provider) return { ledger: null, out: `${id} already on ${provider}` };
-    return { ledger: withTask(ledger, id, () => ({ provider })), out: `${id} -> ${provider}` };
+    if (task.provider === provider && task.provider_by !== "plan") return { ledger: null, out: `${id} already on ${provider}` };
+    // Set by hand: plan-budget leaves it alone from now on (provider_by "plan" marks its own choices).
+    return { ledger: withTask(ledger, id, () => ({ provider, provider_by: "hand" })), out: `${id} -> ${provider}` };
   });
 }
 
@@ -658,6 +659,15 @@ const BIG = ["high", "xhigh", "max"];
 
 // Which provider each open build task should go to, from what each approved plan has left. A provider set
 // by hand (claude or codex) stays; auto is decided here. Review tasks always stay with the cross-reviewer.
+// The ledger's pause, or null once its time has passed: Claude Code continues by itself after a reset, and
+// nobody may have run unpause, so an old pause must not keep silencing the budget.
+export function activePause(ledger, nowMs = Date.now()) {
+  const p = ledger?.paused;
+  if (!p) return null;
+  const until = Date.parse(p.until ?? "");
+  return Number.isFinite(until) && until <= nowMs ? null : p;
+}
+
 export function splitPlan(ledger, b) {
   const codexOn = Boolean(b.codex);
   const claudeRoom = headroom(b.claude);
@@ -665,7 +675,8 @@ export function splitPlan(ledger, b) {
   const claudeLevel = b.claude.level === "unknown" ? "tight" : b.claude.level;
   const open = ledger.tasks.filter((t) => !["done", "abandoned"].includes(t.status) && !isReviewTask(t));
   return open.map((t) => {
-    const set = t.provider ?? "auto";
+    // A provider an earlier plan-budget --apply chose is re-decided: the budget has moved since.
+    const set = t.provider_by === "plan" ? "auto" : t.provider ?? "auto";
     if (set !== "auto") return { id: t.id, provider: set, why: "set on the task" };
     if (!codexOn) return { id: t.id, provider: "claude", why: "Codex not approved" };
     if (t.check === "judge") return { id: t.id, provider: "claude", why: "a judged claim stays with the Claude roles" };
@@ -703,10 +714,10 @@ function planBudget(path, project, opts) {
   lines.push("", "Codex tasks run with: node .claude/handoff.mjs codex --task <id>. Claude tasks dispatch builder with Ledger-Task: <id>.");
   if (opts.apply) {
     // Checked again under the lock: a task whose provider was set meanwhile keeps it.
-    const isAuto = (t) => t && (!t.provider || t.provider === "auto");
+    const isAuto = (t) => t && (!t.provider || t.provider === "auto" || t.provider_by === "plan");
     let applied = 0;
     update(path, (l) => ((applied = 0), {
-      ledger: split.reduce((acc, s) => (isAuto(findTask(acc, s.id)) ? (applied++, withTask(acc, s.id, () => ({ provider: s.provider }))) : acc), l),
+      ledger: split.reduce((acc, s) => (isAuto(findTask(acc, s.id)) ? (applied++, withTask(acc, s.id, () => ({ provider: s.provider, provider_by: "plan" }))) : acc), l),
       out: null,
     }));
     lines.push(`Applied to ${applied} auto task(s).`);

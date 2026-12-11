@@ -9,7 +9,7 @@
 //                      the same VERDICT line; the cross-reviewer agent relays it, so every gate works unchanged.
 //
 // GATEWAY_ROUTER_CODEX_BIN names the codex executable (tests use a fake one). Timeout: GATEWAY_ROUTER_HANDOFF_TIMEOUT_S.
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from "node:fs";
 import { join, dirname, relative } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -57,6 +57,8 @@ function runCodex(project, args, prompt, outFile) {
   // Through a shell Node joins the arguments unquoted, so a path with a space would split. Windows paths
   // cannot hold a double quote, so quoting them is safe.
   const quote = (arg) => (shell && /[\s&()^|<>"]/.test(arg) ? `"${arg}"` : arg);
+  // A reply left by an earlier handoff of the same task must never pass for this run's.
+  rmSync(outFile, { force: true });
   const r = spawnSync(quote(bin), [...args, "--output-last-message", outFile, "-"].map(quote), { cwd: project, input: prompt, encoding: "utf8", timeout, shell, maxBuffer: 64 * 1024 * 1024 });
   if (r.error?.code === "ENOENT") fail("the codex CLI was not found. Install it (npm install -g @openai/codex) and sign in (codex login), or set GATEWAY_ROUTER_CODEX_BIN.");
   if (r.error?.code === "ETIMEDOUT") fail(`codex did not finish within ${timeout / 1000}s (GATEWAY_ROUTER_HANDOFF_TIMEOUT_S)`);

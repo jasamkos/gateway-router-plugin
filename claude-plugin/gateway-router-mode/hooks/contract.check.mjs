@@ -100,6 +100,7 @@ test('budget thresholds and the usage mirror match the core', async () => {
 })
 test('the pane reads the same level from the same usage as the core', async () => {
   const core = await import(pathToFileURL(join(CORE, 'budget.mjs')).href)
+  const core_ = core
   const nowS = Math.floor(Date.now() / 1000)
   for (const pct of [10, 70, 86, 99]) {
     const claude = { five_hour: { pct, resets_at: nowS + 7200 }, seven_day: { pct: 5, resets_at: nowS + 400000 }, ts: nowS }
@@ -107,4 +108,18 @@ test('the pane reads the same level from the same usage as the core', async () =
     assert.equal(pane, core.levelOf(claude, core.budgetSettings(V2)).level, `at ${pct}%`)
   }
   assert.equal(state({}).budget, null)
+  // An exhausted mark: ended by a 5-hour reset after it (the week tight), kept by one before it (out of date),
+  // kept by one still ahead. Each must read the same in the pane and the core.
+  const marks = [
+    { five_hour: { pct: 99, resets_at: nowS - 60 }, seven_day: { pct: 82, resets_at: nowS + 400000 }, ts: nowS - 3600, exhausted: true },
+    { five_hour: { pct: 40, resets_at: nowS - 7200 }, seven_day: { pct: 20, resets_at: nowS + 400000 }, ts: nowS - 60, exhausted: true },
+    { five_hour: { pct: 99, resets_at: nowS + 600 }, seven_day: { pct: 20, resets_at: nowS + 400000 }, ts: nowS - 60, exhausted: true },
+  ]
+  const expected = ['tight', 'exhausted', 'exhausted']
+  marks.forEach((claude, i) => {
+    const pane = state({ usage: { kind: 'ok', text: JSON.stringify({ claude }) } }).budget.level
+    const core = core_.levelOf(claude, core_.budgetSettings(V2)).level
+    assert.equal(core, expected[i], `core, mark ${i}`)
+    assert.equal(pane, core, `pane, mark ${i}`)
+  })
 })

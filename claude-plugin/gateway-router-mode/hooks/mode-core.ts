@@ -85,8 +85,14 @@ export function budgetFrom(usage: FileRead | undefined, config: ConfigV2 | null,
   const a = levelOfWin(five_hour, settings.five_hour, settings.grace_minutes, nowS)
   const b = levelOfWin(seven_day, settings.seven_day, settings.grace_minutes, nowS)
   let level = LEVEL_ORDER.indexOf(a) >= LEVEL_ORDER.indexOf(b) ? a : b
-  const driver = LEVEL_ORDER.indexOf(b) > LEVEL_ORDER.indexOf(a) ? seven_day : (five_hour ?? seven_day)
-  if (claude.exhausted === true && !(driver?.resets_at && driver.resets_at <= nowS)) level = 'exhausted'
+  // The same rule as markEnd in gateway-router's budget.mjs: the first 5-hour reset after the mark, or one
+  // 5-hour window when the recorded reset is older than the mark.
+  if (claude.exhausted === true) {
+    const at = typeof claude.ts === 'number' ? claude.ts : 0
+    const reset = (five_hour ?? seven_day)?.resets_at
+    const end = typeof reset === 'number' && reset > at ? reset : at + 5 * 3600
+    if (nowS < end) level = 'exhausted'
+  }
   return { level, five_hour, seven_day, codex }
 }
 

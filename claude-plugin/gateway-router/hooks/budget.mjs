@@ -174,6 +174,17 @@ function windowLevel(win, limits, graceMinutes, nowS) {
   return level === "low" && soon ? "tight" : level;
 }
 
+// When an exhausted mark (from a rate-limit failure, stamped with the record's ts) stops counting: at the first
+// 5-hour reset after the mark. If the record's reset time is from before the mark (the status line has not
+// reported since that reset), it is out of date, and the mark holds for one 5-hour window instead. A weekly
+// limit that is really spent still reads as exhausted from its own percentage. mode-core.ts has the same rule.
+export const MARK_HOLD_S = 5 * 3600;
+export function markEnd(usage) {
+  const at = typeof usage?.ts === "number" ? usage.ts : 0;
+  const reset = (usage?.five_hour ?? usage?.seven_day)?.resets_at;
+  return typeof reset === "number" && reset > at ? reset : at + MARK_HOLD_S;
+}
+
 // { level, five_hour, seven_day, resets_at, known } for one provider's usage record.
 export function levelOf(usage, settings, nowMs = Date.now(), { staleMinutes = null } = {}) {
   const nowS = Math.floor(nowMs / 1000);
@@ -190,10 +201,7 @@ export function levelOf(usage, settings, nowMs = Date.now(), { staleMinutes = nu
   const resets_at = driver?.resets_at && driver.resets_at > nowS ? driver.resets_at : null;
   // An exhausted mark from a rate-limit failure holds until the status line reports again after a reset
   // (it rewrites the record without the mark), or until the reset it knows of has passed.
-  // The mark comes from a rate-limit failure, which the 5-hour window usually causes: it clears when that window
-  // resets. A weekly limit that is really spent still reads as exhausted from its own percentage.
-  const markEnds = (usage.five_hour ?? usage.seven_day)?.resets_at;
-  if (usage.exhausted && !(markEnds && markEnds <= nowS)) level = "exhausted";
+  if (usage.exhausted && nowS < markEnd(usage)) level = "exhausted";
   return { level, known: true, five_hour: usage.five_hour ?? null, seven_day: usage.seven_day ?? null, resets_at };
 }
 
