@@ -1,9 +1,9 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
-  "name": "aiven-internal-ai-infra",
-  "description": "Claude Code plugins for the Aiven internal LLM gateway",
+  "name": "limit-router",
+  "description": "Claude Code plugins: role routing with usage-limit-aware planning and an approved Claude/Codex split. Based on jasamkos/gateway-router-plugin (MIT).",
   "owner": {
-    "name": "Aiven AI Infra"
+    "name": "elraskoni"
   },
   "plugins": [
     {

@@ -444,15 +444,15 @@ check "--table reports a body that is not JSON without quoting it" '! node skill
 # shellcheck disable=SC2034  # both used inside eval strings below
 skill=skills/init/SKILL.md
 # shellcheck disable=SC2034
-modecheck=$(grep -m1 'plugins\["gateway-router-mode@aiven-internal-ai-infra"\]' "$skill" | sed 's/^ *//' || true)
+modecheck=$(grep -m1 'plugins\["gateway-router-mode@limit-router"\]' "$skill" | sed 's/^ *//' || true)
 mkdir -p "$tmp/pm1/.claude/plugins" "$tmp/pm2/.claude/plugins" "$tmp/pm3/.claude/plugins"
-echo '{"plugins":{"gateway-router@aiven-internal-ai-infra":[],"gateway-router-mode@aiven-internal-ai-infra":[{"scope":"user","version":"0.3.0"}]}}' > "$tmp/pm1/.claude/plugins/installed_plugins.json"
-echo '{"plugins":{"gateway-router-mode@aiven-internal-ai-infra":[]}}' > "$tmp/pm3/.claude/plugins/installed_plugins.json"
-echo '{"plugins":{"gateway-router@aiven-internal-ai-infra":[]}}' > "$tmp/pm2/.claude/plugins/installed_plugins.json"
+echo '{"plugins":{"gateway-router@limit-router":[],"gateway-router-mode@limit-router":[{"scope":"user","version":"0.3.0"}]}}' > "$tmp/pm1/.claude/plugins/installed_plugins.json"
+echo '{"plugins":{"gateway-router-mode@limit-router":[]}}' > "$tmp/pm3/.claude/plugins/installed_plugins.json"
+echo '{"plugins":{"gateway-router@limit-router":[]}}' > "$tmp/pm2/.claude/plugins/installed_plugins.json"
 check "skill gives the mode pane check" '[ -n "$modecheck" ]'
 check "skill's mode pane check: installed, with the version the session compares" 'out=$(HOME="$tmp/pm1" bash -c "$modecheck") && [ "$out" = "installed 0.3.0" ]'
 check "skill's mode pane check: installed with no version on record" 'out=$(HOME="$tmp/pm3" bash -c "$modecheck") && [ "$out" = "installed unknown" ]'
-check "skill tells the session what to do with a pane older than direct mode" 'grep -qF "/plugin update gateway-router-mode@aiven-internal-ai-infra" "$skill" && grep -qF "no \`direct\` button and no review switch" "$skill"'
+check "skill tells the session what to do with a pane older than direct mode" 'grep -qF "/plugin update gateway-router-mode@limit-router" "$skill" && grep -qF "no \`direct\` button and no review switch" "$skill"'
 check "skill's mode pane check: missing" 'out=$(HOME="$tmp/pm2" bash -c "$modecheck") && [ "$out" = missing ]'
 check "skill's mode pane check: missing with no plugin list" 'out=$(HOME="$tmp/none" bash -c "$modecheck") && [ "$out" = missing ]'
 check "skill shows the modes table before it asks for the start mode" '[ "$(grep -n "^   | Mode | Who edits |" "$skill" | cut -d: -f1)" -lt "$(grep -n "What should a new session start in" "$skill" | cut -d: -f1)" ]'

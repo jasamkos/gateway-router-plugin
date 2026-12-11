@@ -13,14 +13,14 @@ Status: experimental.
 
 In Claude Code:
 
-    /plugin marketplace add jasamkos/gateway-router-plugin
-    /plugin install gateway-router@aiven-internal-ai-infra
-    /plugin install gateway-router-mode@aiven-internal-ai-infra
+    /plugin marketplace add elraskoni/limit-router
+    /plugin install gateway-router@limit-router
+    /plugin install gateway-router-mode@limit-router
     /gateway-router:init
 
 Restart Claude Code after init, then run `/gateway-mode` to open the pane and pick a mode. Init is required once per project; the gates and the pane stay inactive in projects where it has not run.
 
-The marketplace in this repository is named `aiven-internal-ai-infra`, which is why the install commands end in that name.
+The marketplace in this repository is named `limit-router`, which is why the install commands end in that name.
 
 ## Documentation
 
