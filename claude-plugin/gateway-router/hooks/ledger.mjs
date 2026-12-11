@@ -669,8 +669,15 @@ export function splitPlan(ledger, b) {
     if (set !== "auto") return { id: t.id, provider: set, why: "set on the task" };
     if (!codexOn) return { id: t.id, provider: "claude", why: "Codex not approved" };
     if (t.check === "judge") return { id: t.id, provider: "claude", why: "a judged claim stays with the Claude roles" };
-    if (claudeLevel === "exhausted" || claudeLevel === "low") return { id: t.id, provider: "codex", why: `Claude is ${claudeLevel}` };
-    if (b.codex.level === "exhausted" || b.codex.level === "low") return { id: t.id, provider: "claude", why: `Codex is ${b.codex.level}` };
+    const short = (level) => level === "exhausted" || level === "low";
+    const codexLevel = b.codex.level;
+    // Both short: the one that is not exhausted takes it; when both are, it waits on Claude for the reset.
+    if (short(claudeLevel) && short(codexLevel)) {
+      if (codexLevel !== "exhausted" && claudeLevel === "exhausted") return { id: t.id, provider: "codex", why: "Claude is exhausted; Codex is low but not out" };
+      return { id: t.id, provider: "claude", why: `Claude is ${claudeLevel} and Codex is ${codexLevel}: wait for a reset` };
+    }
+    if (short(claudeLevel)) return { id: t.id, provider: "codex", why: `Claude is ${claudeLevel}` };
+    if (short(codexLevel)) return { id: t.id, provider: "claude", why: `Codex is ${codexLevel}` };
     // Both have room: big tasks to whichever has more, small ones to Codex while Claude is tight.
     if (BIG.includes(t.effort)) return { id: t.id, provider: claudeRoom >= codexRoom ? "claude" : "codex", why: `big task, more room on ${claudeRoom >= codexRoom ? "Claude" : "Codex"}` };
     if (claudeLevel === "tight") return { id: t.id, provider: "codex", why: "Claude is tight; small task" };

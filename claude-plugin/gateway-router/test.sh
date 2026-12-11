@@ -1173,6 +1173,7 @@ check "one whose definition cannot be read is left as dispatched" '[ -z "$(pinj 
 rg_commit refs; git -C "$rg" branch -q other HEAD~1
 rgate "$(pre cross-reviewer 'Push-Review: yes' tuP1)"; rgate "$(post tuP1 cross-reviewer 'Push-Review: yes' "$(said agP1 'VERDICT: approve')")"
 check "an approved HEAD releases a push that names it" 'rgate "$(bash_cmd "git push")" && rgate "$(bash_cmd "git push -u origin HEAD")" && rgate "$(bash_cmd "git push origin main")" && rgate "$(bash_cmd "git push --force-with-lease origin HEAD:refs/heads/x")"'
+check "git.exe and Git are git typed plainly: an approved HEAD releases them; a path in front still holds" 'rgate "$(bash_cmd "git.exe push")" && rgate "$(bash_cmd "Git push origin HEAD")" && held "/usr/bin/git push"'
 check "a push of another branch, of several refs or of everything is held" 'held "git push origin other" && held "git push origin main other" && held "git push --all" && held "git push origin --tags" && held "git push origin other:main"'
 check "that hold says how to push the reviewed commit" '(cd "$rg" && env "${CLEAN[@]}" node "$HOOKS/$RG" <<<"$(bash_cmd "git push origin other")" 2>&1 >/dev/null || true) | grep -q "git push <remote> HEAD"'
 check "a delete sends no commit" 'rgate "$(bash_cmd "git push origin --delete old")"'

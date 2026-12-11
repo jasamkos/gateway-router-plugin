@@ -89,24 +89,27 @@ export function markClaudeExhausted(project, nowMs = Date.now()) {
 
 // --- Codex (best effort) --------------------------------------------------------------------
 
-// The newest session log under ~/.codex/sessions (YYYY/MM/DD/rollout-*.jsonl), found by walking the newest
-// directory at each level rather than the whole tree.
-function newestCodexLog(root) {
-  let dir = join(root, "sessions");
-  for (let depth = 0; depth < 4; depth++) {
+// The most recent session logs under ~/.codex/sessions (YYYY/MM/DD/rollout-*.jsonl), newest first, at most
+// `limit`. Directories are walked newest first and the walk stops once enough logs are found, so the whole
+// tree is read only when it is small. A session that has not reported its limits yet (a new one) then does
+// not hide the limits an earlier session reported.
+const CODEX_LOGS = 10;
+function recentCodexLogs(root, limit = CODEX_LOGS) {
+  const found = [];
+  const walk = (dir, depth) => {
+    if (found.length >= limit || depth > 3) return;
     let entries;
     try {
       entries = readdirSync(dir, { withFileTypes: true });
     } catch {
-      return null;
+      return;
     }
     const logs = entries.filter((e) => e.isFile() && e.name.endsWith(".jsonl")).map((e) => join(dir, e.name));
-    if (logs.length) return logs.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
-    const subdirs = entries.filter((e) => e.isDirectory()).map((e) => e.name).sort();
-    if (!subdirs.length) return null;
-    dir = join(dir, subdirs.at(-1));
-  }
-  return null;
+    found.push(...logs.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs).slice(0, limit - found.length));
+    for (const sub of entries.filter((e) => e.isDirectory()).map((e) => e.name).sort().reverse()) walk(join(dir, sub), depth + 1);
+  };
+  walk(join(root, "sessions"), 0);
+  return found;
 }
 
 // A Codex window: used_percent, and either resets_at (epoch) or resets_in_seconds counted from the event.
@@ -120,8 +123,14 @@ function codexWindow(raw, eventMs) {
 
 // { five_hour, seven_day, ts } from the newest Codex log that carries rate limits, or null.
 export function codexUsage(root = codexHome()) {
-  const log = newestCodexLog(root);
-  if (!log) return null;
+  for (const log of recentCodexLogs(root)) {
+    const usage = usageFromLog(log);
+    if (usage) return usage;
+  }
+  return null;
+}
+
+function usageFromLog(log) {
   let lines;
   try {
     lines = readFileSync(log, "utf8").split("\n");

@@ -202,7 +202,10 @@ const codexRoom = budget.codex && !["low", "exhausted"].includes(budget.codex.le
 const handoff = taskId ? `node .claude/handoff.mjs codex --task ${taskId}` : `node .claude/handoff.mjs codex --prompt-file <file with the full task>`;
 if (enforce && builds && task?.provider === "codex") {
   block(
-    budget.codex
+    budget.codex?.level === "exhausted"
+      ? [`BUDGET GATE: task ${taskId} is assigned to Codex, and Codex is ${describe(budget.codex)}.`,
+         `Either build it here (node .claude/ledger.mjs provider ${taskId} claude, then dispatch again), or record the state (node .claude/ledger.mjs next "…"), pause (node .claude/ledger.mjs pause) and stop until Codex resets.`]
+      : budget.codex
       ? [`BUDGET GATE: task ${taskId} is assigned to Codex.`, `Run: ${handoff}`, `Its ledger check decides whether it is done. To build it here instead: node .claude/ledger.mjs provider ${taskId} claude`]
       : [`BUDGET GATE: task ${taskId} is assigned to Codex, which is not approved in this project.`, `Ask the user to approve it (rerun /gateway-router:init), or: node .claude/ledger.mjs provider ${taskId} claude`],
   );

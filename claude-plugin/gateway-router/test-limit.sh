@@ -48,6 +48,9 @@ printf '%s\n%s\nnot json\n' \
   "{\"timestamp\":\"$TS\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":40,\"window_minutes\":300,\"resets_in_seconds\":3600},\"secondary\":{\"used_percent\":7,\"window_minutes\":10080,\"resets_in_seconds\":90000}}}}" \
   > "$CODEX_HOME/sessions/2026/12/11/rollout-b.jsonl"
 check "the newest log's last rate limits are read" 'bj "const u=b.codexUsage(); process.exit(u.five_hour.pct===40 && u.seven_day.pct===7 && u.five_hour.resets_at>Date.now()/1000 ? 0 : 1)"'
+mkdir -p "$CODEX_HOME/sessions/2026/12/12"; echo '{"type":"session_meta","payload":{}}' > "$CODEX_HOME/sessions/2026/12/12/rollout-new.jsonl"
+check "a new session with no limits yet does not hide an earlier session's" 'bj "const u=b.codexUsage(); process.exit(u && u.five_hour.pct===40 ? 0 : 1)"'
+rm -rf "$CODEX_HOME/sessions/2026/12/12"
 
 # --- status line -----------------------------------------------------------------------------
 sl="$tmp/sl"; mkdir -p "$sl/.claude"; echo '{"version":2}' > "$sl/.claude/gateway-router.json"
@@ -88,6 +91,8 @@ check "plan-budget --apply sets auto tasks only, and resume shows it" 'L plan-bu
 check "provider reassigns a task, never a review gate" 'L provider T2 claude | grep -q "T2 -> claude" && ! L provider REVIEW-DIFF codex 2>/dev/null'
 check "pause defaults to the next Claude reset; resume says so; unpause clears it" 'L pause | grep -q "paused until" && L resume | grep -q "^Paused until" && L unpause | grep -q resumed && ! L resume | grep -q "^Paused until"'
 check "pause takes HH:MM and refuses nonsense" 'L pause --until 23:59 --reason test | grep -q "paused until" && ! L pause --until soon 2>/dev/null && L unpause >/dev/null'
+SP() { node --input-type=module -e "import {splitPlan} from '$HOOKS/ledger.mjs'; const r=splitPlan({tasks:[{id:'T9',status:'todo',provider:'auto',check:'true',effort:'low'}]}, {claude:{level:'$1'},codex:{level:'$2'}}); process.stdout.write(r[0].provider)"; }
+check "split: a short Claude never hands work to a Codex that is short too" '[ "$(SP low ok)" = codex ] && [ "$(SP low low)" = claude ] && [ "$(SP low exhausted)" = claude ] && [ "$(SP exhausted low)" = codex ] && [ "$(SP exhausted exhausted)" = claude ] && [ "$(SP ok exhausted)" = claude ]'
 
 # --- model-pin-gate: budget ---------------------------------------------------------------------
 pin() { (cd "$lp" && env "${CLEAN[@]}" CLAUDE_CODE_SESSION_ID=S1 "${@:2}" node "$HOOKS/model-pin-gate.mjs" <<<"$1"); }
@@ -97,6 +102,9 @@ L provider T1 auto >/dev/null; L provider T2 codex >/dev/null
 usage 50
 check "ok budget: a builder on an auto task runs at the task's effort" 'pin "$(builder T1)" | node -e "const u=JSON.parse(require(\"fs\").readFileSync(0,\"utf8\")).hookSpecificOutput.updatedInput;process.exit(u.effort===\"high\"?0:1)"'
 check "a task assigned to Codex never goes to a Claude builder" '[ "$(pin_exit "$(builder T2)")" = 2 ] && grep -q "node .claude/handoff.mjs codex --task T2" "$tmp/pin.err"'
+mkdir -p "$CODEX_HOME/sessions/2026/12/13"; printf '{"timestamp":"%s","payload":{"rate_limits":{"primary":{"used_percent":99,"resets_in_seconds":3600}}}}\n' "$TS" > "$CODEX_HOME/sessions/2026/12/13/rollout-x.jsonl"
+check "a Codex task while Codex is exhausted is not sent to a handoff that would refuse it" '[ "$(pin_exit "$(builder T2)")" = 2 ] && grep -q "provider T2 claude" "$tmp/pin.err" && grep -q "ledger.mjs pause" "$tmp/pin.err" && ! grep -q "^Run: node .claude/handoff.mjs" "$tmp/pin.err"'
+rm -rf "$CODEX_HOME/sessions/2026/12/13"
 usage 75
 check "tight budget: effort one level down, and the reason says why" 'pin "$(builder T1)" | node -e "const o=JSON.parse(require(\"fs\").readFileSync(0,\"utf8\")).hookSpecificOutput;process.exit(o.updatedInput.effort===\"medium\"&&o.additionalContext.includes(\"Claude budget tight\")?0:1)"'
 check "an effort the dispatcher passed is kept even when tight: nothing to rewrite" '[ -z "$(pin "{\"tool_name\":\"Agent\",\"session_id\":\"S1\",\"tool_input\":{\"subagent_type\":\"builder\",\"effort\":\"max\",\"prompt\":\"Ledger-Task: T1\"}}")" ]'
@@ -175,6 +183,8 @@ printf 'build\n' > "$lp/.claude/briefs/sessions/S1/MODE" 2>/dev/null || { mkdir 
 check "PowerShell Set-Content into code is a main-session edit" '[ "$(gate main-loop-edit-gate.mjs "$(ps "Set-Content -Path src/x.ts -Value 1")")" = 2 ] && [ "$(gate main-loop-edit-gate.mjs "$(ps "Get-ChildItem src")")" = 0 ]'
 check "PowerShell Get-Content of a big file is a whole read, a counted one is not" '[ "$(gate read-size-gate.mjs "$(ps "Get-Content big.py")")" = 2 ] && [ "$(gate read-size-gate.mjs "$(ps "Get-Content big.py -TotalCount 50")")" = 0 ] && [ "$(gate read-size-gate.mjs "$(ps "gc -Path big.py")")" = 2 ]'
 check "PowerShell cannot write the ledger" '[ "$(gate ledger-guard.mjs "$(ps "Set-Content .claude/briefs/f.ledger.json x")")" = 2 ]'
+bashc() { printf '{"tool_name":"Bash","session_id":"S1","tool_input":{"command":"%s"}}' "$1"; }
+check "PowerShell's write words count only in PowerShell: a Bash read that mentions them passes" '[ "$(gate ledger-guard.mjs "$(bashc "grep copy .claude/briefs/f.ledger.json")")" = 0 ] && [ "$(gate ledger-guard.mjs "$(ps "copy x .claude/briefs/f.ledger.json")")" = 2 ] && [ "$(gate ledger-guard.mjs "$(bashc "cp x .claude/briefs/f.ledger.json")")" = 2 ]'
 git -C "$lp" -c user.email=t@t -c user.name=t -c commit.gpgsign=false commit -q --allow-empty -m two
 check "a PowerShell git push waits for the review like a Bash one" '[ "$(gate review-gate.mjs "$(ps "git push origin main")")" = 2 ] && [ "$(gate review-gate.mjs "$(ps "& git.exe push")")" = 2 ] && [ "$(gate review-gate.mjs "$(ps "git status")")" = 0 ]'
 

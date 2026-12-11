@@ -54,7 +54,8 @@ function readCommand(tokens, here) {
   if (i === tokens.length) return tokens.length ? "other" : null;
   // A Windows path or git.exe names the same program.
   const name = tokens[i].split(/[\/\\]/).pop().replace(/\.exe$/i, "").toLowerCase();
-  const plain = i === 0 && name === tokens[i];
+  // Plain: nothing in front and no path. git.exe and Git (Windows is case-insensitive) are still plain git.
+  const plain = i === 0 && !/[\/\\]/.test(tokens[i]);
   if (SHELLS.includes(name)) {
     return PUSH_TEXT.test(tokens.slice(i + 1).map(unquote).join(" ")) ? { dir: here, named: false, plain: false, args: [], globals: "" } : "other";
   }

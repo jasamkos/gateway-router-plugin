@@ -14,8 +14,10 @@ const POINTER = String.raw`\.claude\/briefs\/(sessions\/[^\/\s]+\/)?ACTIVE(\.loc
 // and each session's own choices, pointer and process id: the pane and the hooks write them, never a model.
 const CHOICE = String.raw`\.claude\/briefs\/(MODE|REVIEW(\.reset|\.lock)?|review\.json|sessions)`;
 const LEDGER_FILE = new RegExp(`${LEDGER_SUFFIX.replaceAll(".", "\\.")}\\b`, "i");
-// PowerShell's cmdlets and aliases that write, move or delete a file count as writes too.
-const SHELL_WRITE = /(>>?|\btee\b|\bsed\s+(-[a-zA-Z]*i|--in-place)|\bmv\b|\bcp\b|\brm\b|\.write\(|\b(Set-Content|Add-Content|Out-File|Move-Item|Copy-Item|Remove-Item|New-Item|Rename-Item|Clear-Content|sc|ac|mi|cpi|ri|del|erase|move|copy|ren)\b|::(WriteAll|AppendAll|Move|Copy|Delete))/i;
+const SHELL_WRITE = /(>>?|\btee\b|\bsed\s+(-[a-zA-Z]*i|--in-place)|\bmv\b|\bcp\b|\brm\b|\.write\()/;
+// In the PowerShell tool only, its cmdlets and aliases that write, move or delete a file count as writes too.
+// (In Bash, words such as copy or del are ordinary text.)
+const PS_WRITE = /(>>?|\b(Set-Content|Add-Content|Out-File|Move-Item|Copy-Item|Remove-Item|New-Item|Rename-Item|Clear-Content|tee|sc|ac|mi|mv|cp|cpi|rm|ri|del|erase|move|copy|ren)\b|::(WriteAll|AppendAll|Move|Copy|Delete))/i;
 
 const input = readInput();
 // The ledger belongs to the routed profile; elsewhere a file named like one is just a file.
@@ -39,7 +41,7 @@ if (isShellTool(tool) && RULING.test(command) && !isJudge) {
 const path = resolve(projectDir(input), filePath).replace(/\\/g, "/");
 const writes = (name, other) =>
   isShellTool(tool)
-    ? SHELL_WRITE.test(command) && (new RegExp(`${name}(?![\\w-]|\\.+[\\w-])`, "i").test(command) || Boolean(other?.test(command)))
+    ? (tool === "PowerShell" ? PS_WRITE : SHELL_WRITE).test(command) && (new RegExp(`${name}(?![\\w-]|\\.+[\\w-])`, "i").test(command) || Boolean(other?.test(command)))
     : (tool === "Edit" || tool === "Write") && (new RegExp(`${name}(?![\\w-]|[. ]+[\\w-])`, "i").test(path) || Boolean(other?.test(path)));
 if (isPerTask(projectDir(input)) && writes(CHOICE)) {
   block([
