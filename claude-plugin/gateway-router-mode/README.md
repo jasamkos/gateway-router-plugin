@@ -134,9 +134,9 @@ On a version 1 setup the pick survives `/clear`, a resume and a compaction, and 
 
 In a terminal:
 
-1. `claude plugin marketplace update limit-router`
-2. `claude plugin update gateway-router@limit-router`. You need 0.11.0 or later for one choice per session; `claude plugin list` shows the version.
-3. First time: `claude plugin install gateway-router-mode@limit-router`. Already installed: `claude plugin update gateway-router-mode@limit-router` (install does not update). You need 0.4.1 or later to switch mode while a ledger is active.
+1. `claude plugin marketplace update aiven-internal-ai-infra`
+2. `claude plugin update gateway-router@aiven-internal-ai-infra`. You need 0.11.0 or later for one choice per session; `claude plugin list` shows the version.
+3. First time: `claude plugin install gateway-router-mode@aiven-internal-ai-infra`. Already installed: `claude plugin update gateway-router-mode@aiven-internal-ai-infra` (install does not update). You need 0.4.1 or later to switch mode while a ledger is active.
 
 Then in Claude Code, started through your gateway when the project uses one (`aiven-ai-gateway launch claude` or `aiven-llm claude`). The `/plugin` menu does the same three steps if you prefer it:
 
