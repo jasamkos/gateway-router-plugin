@@ -190,7 +190,10 @@ export function levelOf(usage, settings, nowMs = Date.now(), { staleMinutes = nu
   const resets_at = driver?.resets_at && driver.resets_at > nowS ? driver.resets_at : null;
   // An exhausted mark from a rate-limit failure holds until the status line reports again after a reset
   // (it rewrites the record without the mark), or until the reset it knows of has passed.
-  if (usage.exhausted && !(driver?.resets_at && driver.resets_at <= nowS)) level = "exhausted";
+  // The mark comes from a rate-limit failure, which the 5-hour window usually causes: it clears when that window
+  // resets. A weekly limit that is really spent still reads as exhausted from its own percentage.
+  const markEnds = (usage.five_hour ?? usage.seven_day)?.resets_at;
+  if (usage.exhausted && !(markEnds && markEnds <= nowS)) level = "exhausted";
   return { level, known: true, five_hour: usage.five_hour ?? null, seven_day: usage.seven_day ?? null, resets_at };
 }
 

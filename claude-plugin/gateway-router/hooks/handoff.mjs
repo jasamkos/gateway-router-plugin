@@ -17,6 +17,7 @@ import { readConfig, sessionOf } from "./common.mjs";
 import { providers, budgets, describe } from "./budget.mjs";
 import { activePath, load, update, findTask, withTask, appendLog, isReviewTask, run as ledgerRun, LedgerError } from "./ledger.mjs";
 import { notify } from "./notify.mjs";
+import { counted, reopenFinalReviews } from "./dispatch-state.mjs";
 
 const TEMPLATES = join(dirname(fileURLToPath(import.meta.url)), "..", "skills", "init", "templates", "agents");
 const HANDOFFS = join(".claude", "briefs", "handoffs");
@@ -158,8 +159,10 @@ async function handoff(argv, project = process.env.CLAUDE_PROJECT_DIR || process
       if (task.dispatches_since_progress >= ledger.caps.stalled_dispatches) {
         fail(`${id} had ${task.dispatches_since_progress} dispatches with no change in its check; dispatch the judge with Ledger-Task: ${id}`);
       }
-      const counted = withTask(ledger, id, (t) => ({ status: "doing", dispatches_since_progress: t.dispatches_since_progress + 1 }));
-      return { ledger: appendLog(counted, { role: "codex", task: id, summary: "handed off to Codex" }), out: null };
+      // Codex builds like the builder role, so it is counted the same way: the task's earlier approval and
+      // every final review's are void, and a review dispatched before this work cannot approve it.
+      const next = reopenFinalReviews(withTask(ledger, id, (t) => counted(t, "builder")), "builder");
+      return { ledger: appendLog(next, { role: "codex", task: id, summary: "handed off to Codex" }), out: null };
     });
     const ledger = load(ledgerPath);
     prompt = taskPrompt(ledger, findTask(ledger, id));

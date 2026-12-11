@@ -23,7 +23,9 @@ const input = readInput();
 // The ledger belongs to the routed profile; elsewhere a file named like one is just a file.
 if (gatesInactive(input) || profileOf(projectDir(input)) !== "routed") process.exit(0);
 const tool = input.tool_name;
-const command = String(input.tool_input?.command ?? "");
+// Windows writes .claude\briefs\MODE as often as .claude/briefs/MODE (PowerShell, and Git Bash in quotes):
+// every pattern below is written with slashes, so the command is matched with its backslashes as slashes.
+const command = String(input.tool_input?.command ?? "").replace(/\\/g, "/");
 const filePath = String(input.tool_input?.file_path ?? "");
 
 // agent_type alone is also set on a main thread started with --agent; a judge is a subagent, so agent_id too.

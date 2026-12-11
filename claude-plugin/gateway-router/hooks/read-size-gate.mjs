@@ -52,6 +52,8 @@ function bigFileFromSegment(segment) {
   if (["get-content", "gc", "type"].includes(reader)) {
     const at = words.findIndex((w) => /^-(TotalCount|Head|Tail|First|Last)$/i.test(w));
     if (at !== -1 && /^\d+$/.test(words[at + 1] ?? "")) return Number(words[at + 1]) <= MIN_LINES ? null : psTarget(words);
+    const colon = words.map((w) => /^-(TotalCount|Head|Tail|First|Last):(\d+)$/i.exec(w)?.[2]).find(Boolean);
+    if (colon) return Number(colon) <= MIN_LINES ? null : psTarget(words);
     return psTarget(words);
   }
 
@@ -69,8 +71,10 @@ function bigFileFromSegment(segment) {
 
 // Get-Content parameters that take a value; anything else with a dash (-Raw, -Wait, -Force) is a switch,
 // so the word after it is still a path.
-const PS_VALUE_FLAG = /^-(Path|LiteralPath|TotalCount|Head|First|Tail|Last|ReadCount|Encoding|Delimiter|Filter|Include|Exclude|Stream|Credential)(:.*)?$/i;
+const PS_VALUE_FLAG = /^-(Path|LiteralPath|TotalCount|Head|First|Tail|Last|ReadCount|Encoding|Delimiter|Filter|Include|Exclude|Stream|Credential)$/i;
 function psTarget(words) {
+  const bound = words.map((w) => /^-(Path|LiteralPath):(.+)$/i.exec(w)?.[2]).find(Boolean);
+  if (bound) return lineCount(bound) > MIN_LINES ? bound : null;
   const at = words.findIndex((w) => /^-(Path|LiteralPath)$/i.test(w));
   const files = at !== -1 ? [words[at + 1]] : words.slice(1).filter((w, i, all) => !w.startsWith("-") && !PS_VALUE_FLAG.test(all[i - 1] ?? "") && !/^\d+$/.test(w));
   return files.find((f) => lineCount(f) > MIN_LINES) ?? null;

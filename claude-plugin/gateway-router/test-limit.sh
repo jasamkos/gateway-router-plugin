@@ -33,6 +33,7 @@ check "69% of 5h is ok, 70 tight, 85 low, 98 exhausted" '[ "$(lvl "$(W 69)")" = 
 check "the weekly window counts too, with its own thresholds" '[ "$(lvl "$(W 10 10800 80)")" = tight ] && [ "$(lvl "$(W 10 10800 91)")" = low ]'
 check "low close to the reset reads as tight: the rest may be spent" '[ "$(lvl "$(W 90 600)")" = tight ]'
 check "a window whose reset has passed is ok" '[ "$(lvl "$(W 99 -60)")" = ok ]'
+check "an exhausted mark ends with the 5-hour reset, even while the week is tight" '[ "$(lvl "{five_hour:{pct:99,resets_at:$((NOW - 60))},seven_day:{pct:85,resets_at:$((NOW + 400000))},exhausted:true,ts:$NOW}")" = tight ]'
 check "an exhausted mark holds until its reset passes" '[ "$(lvl "{five_hour:{pct:50,resets_at:$((NOW + 600))},exhausted:true,ts:$NOW}")" = exhausted ] && [ "$(lvl "{five_hour:{pct:50,resets_at:$((NOW - 1))},exhausted:true,ts:$NOW}")" = ok ]'
 check "stale usage is unknown, no usage is unknown" '[ "$(lvl "{five_hour:{pct:50},ts:$((NOW - 3600))}" Date.now\(\) 10)" = unknown ] && [ "$(lvl null)" = unknown ]'
 check "thresholds come from the config" '[ "$(bj "process.stdout.write(b.levelOf({five_hour:{pct:60},ts:$NOW}, b.budgetSettings({budget:{five_hour:{tight:50}}})).level)")" = tight ]'
@@ -151,6 +152,10 @@ L add-task --id T5 --goal g --criterion c --check "false" --mutation "true" >/de
 # The first check is progress (nothing to compare with), so the count starts after it: four more reach the cap.
 for _ in 1 2 3 4 5; do H "--task T5" >/dev/null 2>&1 || true; done
 check "the stall cap sends a looping handoff to the judge" '! H "--task T5" 2>"$tmp/h5.err" && grep -q "dispatch the judge with Ledger-Task: T5" "$tmp/h5.err"'
+L add-task --id T6 --goal g --criterion c --check "false" --mutation "true" >/dev/null
+ws() { L task "$1" | grep -o '"work_seq": [0-9]*' | grep -o '[0-9]*$'; }
+before=$(ws REVIEW-DIFF)
+check "a Codex build voids approvals like a Claude build: its task and the final review move on" 'H "--task T6" >/dev/null 2>&1; [ "$(ws T6)" = 1 ] && [ "$(ws REVIEW-DIFF)" = "$((before + 1))" ]'
 check "a Codex review relays the verdict and gets the reviewer's instructions without the Claude-only part" 'H "--review --base HEAD" > "$tmp/r.out" && grep -q "^VERDICT: approve" "$tmp/r.out" && node -e "const f=require(\"$tmp/fake.json\");process.exit(f.args.includes(\"read-only\")&&f.prompt.includes(\"Fidelity comes before consistency\")&&!f.prompt.includes(\"handoff.mjs codex --review\")&&f.prompt.includes(\"git diff HEAD...HEAD\")?0:1)"'
 check "a review base that is not a ref is refused" '! H "--review --base \$(rm)" 2>/dev/null'
 check "a review with no verdict is not an approval" '(cd "$lp" && printf "#!/bin/sh\nexit 0\n" > "$tmp/mute" && chmod +x "$tmp/mute" && ! env "${CLEAN[@]}" GATEWAY_ROUTER_CODEX_BIN="$tmp/mute" node .claude/handoff.mjs codex --review >"$tmp/r2.out" 2>&1) && grep -q "No VERDICT line came back" "$tmp/r2.out"'
@@ -182,10 +187,13 @@ seq 1 400 > "$lp/big.py"
 L close >/dev/null
 printf 'build\n' > "$lp/.claude/briefs/sessions/S1/MODE" 2>/dev/null || { mkdir -p "$lp/.claude/briefs/sessions/S1"; printf 'build\n' > "$lp/.claude/briefs/sessions/S1/MODE"; }
 check "PowerShell Set-Content into code is a main-session edit" '[ "$(gate main-loop-edit-gate.mjs "$(ps "Set-Content -Path src/x.ts -Value 1")")" = 2 ] && [ "$(gate main-loop-edit-gate.mjs "$(ps "Get-ChildItem src")")" = 0 ]'
+check "PowerShell .NET writes and -Path: forms are edits too" '[ "$(gate main-loop-edit-gate.mjs "$(ps "[IO.File]::WriteAllText('"'"'src/a.ts'"'"','"'"'x'"'"')")")" = 2 ] && [ "$(gate main-loop-edit-gate.mjs "$(ps "Set-Content -Path:src\\\\a.ts -Value 1")")" = 2 ]'
 check "PowerShell aliases count as edits only in PowerShell" '[ "$(gate main-loop-edit-gate.mjs "$(ps "sc src/x.ts 1")")" = 2 ] && [ "$(gate main-loop-edit-gate.mjs "{\"tool_name\":\"Bash\",\"session_id\":\"S1\",\"tool_input\":{\"command\":\"grep -n sc src/x.ts\"}}")" = 0 ]'
 check "PowerShell Get-Content of a big file is a whole read, a counted one is not" '[ "$(gate read-size-gate.mjs "$(ps "Get-Content big.py")")" = 2 ] && [ "$(gate read-size-gate.mjs "$(ps "Get-Content big.py -TotalCount 50")")" = 0 ] && [ "$(gate read-size-gate.mjs "$(ps "gc -Path big.py")")" = 2 ]'
+check "a -Param:value carries its own value: the file after it is still read whole" '[ "$(gate read-size-gate.mjs "$(ps "Get-Content -Encoding:utf8 big.py")")" = 2 ] && [ "$(gate read-size-gate.mjs "$(ps "Get-Content -Path:big.py")")" = 2 ] && [ "$(gate read-size-gate.mjs "$(ps "Get-Content -TotalCount:40 big.py")")" = 0 ]'
 check "a switch such as -Raw takes no value: the file after it is still read whole" '[ "$(gate read-size-gate.mjs "$(ps "Get-Content -Raw big.py")")" = 2 ] && [ "$(gate read-size-gate.mjs "$(ps "Get-Content -Encoding utf8 big.py")")" = 2 ] && [ "$(gate read-size-gate.mjs "$(ps "Get-Content -TotalCount 40 big.py")")" = 0 ]'
 check "PowerShell cannot write the ledger" '[ "$(gate ledger-guard.mjs "$(ps "Set-Content .claude/briefs/f.ledger.json x")")" = 2 ]'
+check "Windows backslash paths are the same files to the ledger guard" '[ "$(gate ledger-guard.mjs "$(ps "Set-Content .claude\\\\briefs\\\\MODE quick")")" = 2 ] && [ "$(gate ledger-guard.mjs "$(ps "Remove-Item .claude\\\\briefs\\\\REVIEW")")" = 2 ]'
 bashc() { printf '{"tool_name":"Bash","session_id":"S1","tool_input":{"command":"%s"}}' "$1"; }
 check "PowerShell's write words count only in PowerShell: a Bash read that mentions them passes" '[ "$(gate ledger-guard.mjs "$(bashc "grep copy .claude/briefs/f.ledger.json")")" = 0 ] && [ "$(gate ledger-guard.mjs "$(ps "copy x .claude/briefs/f.ledger.json")")" = 2 ] && [ "$(gate ledger-guard.mjs "$(bashc "cp x .claude/briefs/f.ledger.json")")" = 2 ]'
 git -C "$lp" -c user.email=t@t -c user.name=t -c commit.gpgsign=false commit -q --allow-empty -m two

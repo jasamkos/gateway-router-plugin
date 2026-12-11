@@ -49,6 +49,16 @@ function teeTarget(tokens) {
   return tokens.slice(teeIndex + 1).filter((t) => t !== "-a").find((t) => isGuardedPath(t)) ?? null;
 }
 
+// Every word a PowerShell command could name a file with: split on spaces, quotes, brackets, commas,
+// semicolons and =, with -Param: prefixes and backslashes normalised.
+function psWords(cmd) {
+  return cmd
+    .replace(/\\/g, "/")
+    .split(/[\s"'`(),;=\[\]{}]+/)
+    .map((w) => w.replace(/^-[A-Za-z]+:/, ""))
+    .filter(Boolean);
+}
+
 function guardedPathFromBash(cmd, powershell = false) {
   for (const m of cmd.matchAll(/>>?\s*(\S+)/g)) {
     const target = stripQuotes(m[1]);
@@ -67,7 +77,7 @@ function guardedPathFromBash(cmd, powershell = false) {
   if (cmd.includes(".write(")) return tokens.find((t) => isGuardedPath(t)) ?? null;
   // PowerShell only: a writing cmdlet or .NET file call, with the target anywhere among its words. In Bash,
   // words such as sc or ac are ordinary text.
-  if (powershell && PS_WRITE.test(cmd)) return tokens.map((t) => t.replace(/[(),]/g, "")).map(stripQuotes).find((t) => isGuardedPath(t)) ?? null;
+  if (powershell && PS_WRITE.test(cmd)) return psWords(cmd).find((t) => isGuardedPath(t)) ?? null;
   return null;
 }
 
