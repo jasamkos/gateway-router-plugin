@@ -5,8 +5,9 @@
 // No active ledger (quick mode) means no gate; the ledger is the one of the session the dispatch runs in. Runs inside subagents too, since an architect may
 // dispatch its own reviewer. With GATEWAY_ROUTER_GATES=off it still counts and tracks, but never blocks.
 // ponytail: hooks run in parallel, so a dispatch the model-pin gate blocks is still counted here; rare.
-import { readInput, isInitialised, gatesOff, projectDir, sessionOf, roleOf, block } from "./common.mjs";
-import { activePath, update, findTask, withTask, openIds, taskIdFromPrompt, LedgerError } from "./ledger.mjs";
+import { readInput, isInitialised, gatesOff, gatesInactive, projectDir, sessionOf, roleOf, rolesOf, block } from "./common.mjs";
+import { activePath, update, load, findTask, withTask, openIds, taskIdFromPrompt, LedgerError } from "./ledger.mjs";
+import { budgetHold } from "./budget-hold.mjs";
 import { counted, track, reopenFinalReviews } from "./dispatch-state.mjs";
 
 const LEDGER = "node .claude/ledger.mjs";
@@ -78,6 +79,19 @@ if (!id && NEEDS_TASK.includes(role) && enforce) {
   ]);
 }
 if (!id) process.exit(0);
+
+// A dispatch the budget blocks (model-pin-gate, with the same budgetHold) never runs: counting it would push the
+// task toward its stall cap and void approvals for work that was never done.
+if (!gatesInactive(input) && process.env.GATEWAY_ROUTER_ALLOW_ANY_AGENT !== "1") {
+  const cwd = projectDir(input);
+  let task = null;
+  try {
+    task = findTask(load(path), id);
+  } catch {
+    task = null;
+  }
+  if (budgetHold({ cwd, role, isRole: rolesOf(cwd).includes(role), task, taskId: id })) process.exit(0);
+}
 
 let reason;
 try {

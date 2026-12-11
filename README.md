@@ -49,3 +49,7 @@ The first needs Node, git, perl and shasum, and runs shellcheck when it is insta
 ## License
 
 MIT, see [LICENSE](LICENSE). The `mattpocock-skills` entry in the marketplace points to [mattpocock/skills](https://github.com/mattpocock/skills), which has its own MIT license.
+
+## Usage-limit planning (Claude Pro/Max and ChatGPT Plus)
+
+`gateway-router` can also plan around your plan's usage limits and split work with Codex CLI, but only between providers you approve at init. See [docs/limit-router.md](docs/limit-router.md).

@@ -5,6 +5,8 @@ cd "$(dirname "$0")"
 fail=0
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# The account-wide usage record and the Codex logs are the user's; every test reads fixtures instead.
+export GATEWAY_ROUTER_USAGE_FILE="$tmp/usage.json" CODEX_HOME="$tmp/codex-home"
 
 # Hooks only gate projects where init ran, so they run inside an initialised fixture
 # with the tier env cleared, whatever the caller's shell exports.
@@ -229,7 +231,9 @@ expect_stderr "$M" "$GP" "sonnet -> unset, rerun /gateway-router:init"
 # render.mjs
 # render reads the session's gateway url to tell a launcher session; a test that needs one sets it per call
 unset ANTHROPIC_BASE_URL
-render() { node skills/init/render.mjs "$@"; }
+# The usage status line (limit-router) is off here so these cases keep testing what they were written for;
+# the limit-router cases turn it on.
+render() { node skills/init/render.mjs --status-line off "$@"; }
 check() {
   if eval "$2"; then echo "ok   render $1"; else echo "FAIL render $1"; fail=1; fi
 }
@@ -294,7 +298,7 @@ check "block names architect, reasoner and cross-reviewer for brief-first" 'grep
 check "block gives the main session only grill-with-docs and pr from Matt's skills" 'grep -q "mattpocock-skills:grill-with-docs" "$proj/CLAUDE.local.md" && grep -q "mattpocock-skills:pr" "$proj/CLAUDE.local.md" && grep -q "Never run them in the main session" "$proj/CLAUDE.local.md"'
 check "roles carry Matt's skills: architect to-spec, builder tdd, reviewer two axes" 'grep -q "mattpocock-skills:to-spec" "$proj/.claude/agents/architect.md" && grep -q "mattpocock-skills:tdd" "$proj/.claude/agents/builder.md" && grep -q "## Standards" "$proj/.claude/agents/cross-reviewer.md"'
 check "CLAUDE.md says gates off" 'grep -q "GATEWAY_ROUTER_GATES=off" "$proj/CLAUDE.local.md"'
-check "stdout lists written files" '[ "$(wc -l < "$tmp/render.out" | tr -d " ")" = 11 ]'
+check "stdout lists written files" '[ "$(wc -l < "$tmp/render.out" | tr -d " ")" = 13 ]'
 check "pin gate message shows rendered model" '(cd "$proj" && node "$OLDPWD/hooks/model-pin-gate.mjs" <<<"{\"tool_name\":\"Agent\",\"tool_input\":{\"subagent_type\":\"general-purpose\",\"model\":\"smart-router\"}}" 2>&1 >/dev/null || true) | grep -q "(gpt-astra)"'
 check "edit gate message names builder when initialised" '(cd "$proj" && node "$OLDPWD/hooks/main-loop-edit-gate.mjs" <<<"{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"src/x.ts\"}}" 2>&1 >/dev/null || true) | grep -q "Dispatch the builder"'
 
@@ -492,7 +496,7 @@ check "only the migrated shared files show as changed" '[ "$(git -C "$repo" stat
 check "rendered paths are in .git/info/exclude, not .gitignore" 'grep -qx "/.claude/agents/builder.md" "$repo/.git/info/exclude" && grep -qx "/CLAUDE.local.md" "$repo/.git/info/exclude" && [ ! -e "$repo/.gitignore" ]'
 check "stdout lists the exclude file" 'grep -q "info/exclude$" "$tmp/repo.out"'
 render --project "$repo" --base-url https://gw.example --gates on $ALL > /dev/null 2>&1
-check "rerun adds no duplicate exclude lines" '[ "$(grep -c "^/" "$repo/.git/info/exclude")" = 12 ] && grep -qx "/.claude/gateway-router.json" "$repo/.git/info/exclude" && [ "$(grep -c "^# gateway-router" "$repo/.git/info/exclude")" = 1 ]'
+check "rerun adds no duplicate exclude lines" '[ "$(grep -c "^/" "$repo/.git/info/exclude")" = 14 ] && grep -qx "/.claude/gateway-router.json" "$repo/.git/info/exclude" && [ "$(grep -c "^# gateway-router" "$repo/.git/info/exclude")" = 1 ]'
 grep -vx "/CLAUDE.local.md" "$repo/.git/info/exclude" > "$tmp/ex" && cp "$tmp/ex" "$repo/.git/info/exclude"
 render --project "$repo" --base-url https://gw.example --gates on $ALL > /dev/null 2>&1
 check "a later run adds only the missing entry under the same header" 'grep -qx "/CLAUDE.local.md" "$repo/.git/info/exclude" && [ "$(grep -c "^# gateway-router" "$repo/.git/info/exclude")" = 1 ]'
@@ -948,7 +952,7 @@ expect_exit 0 "$RG" '{"tool_name":"Bash","tool_input":{"command":"git push"}}'
 HOOK_CWD="$tmp/pf-solo" expect_exit 0 "$RG" '{"tool_name":"Bash","tool_input":{"command":"git push"}}'
 nogit="$tmp/nogit"; mkdir -p "$nogit/.claude"; echo '{"version":1,"profile":"reviewed"}' > "$nogit/.claude/gateway-router.json"
 HOOK_CWD="$nogit" expect_exit 0 "$RG" '{"tool_name":"Bash","tool_input":{"command":"git push"}}'
-check "hooks.json wires the review gate to Bash, Agent, Agent results, handbacks and SubagentStop" 'node -e "const h=require(\"./hooks/hooks.json\").hooks;const has=(list)=>list.some(e=>e.hooks.some(x=>x.command.includes(\"review-gate.mjs\")));process.exit(has(h.PreToolUse.filter(e=>e.matcher===\"Bash|Agent\"))&&has(h.PostToolUse.filter(e=>e.matcher===\"Agent|SubagentHandback\"))&&has(h.SubagentStop)?0:1)"'
+check "hooks.json wires the review gate to Bash, PowerShell, Agent, Agent results, handbacks and SubagentStop" 'node -e "const h=require(\"./hooks/hooks.json\").hooks;const has=(list)=>list.some(e=>e.hooks.some(x=>x.command.includes(\"review-gate.mjs\")));process.exit(has(h.PreToolUse.filter(e=>e.matcher===\"Bash|PowerShell|Agent\"))&&has(h.PostToolUse.filter(e=>e.matcher===\"Agent|SubagentHandback\"))&&has(h.SubagentStop)?0:1)"'
 
 pj="$tmp/pj"; mkdir -p "$pj"
 render --project "$pj" --base-url u --gates on --main a --architect b --reasoner rs --builder c --cross-reviewer d --bulk-reader e --boilerplate-writer f >/dev/null 2>&1
@@ -974,7 +978,7 @@ check "a preset on AI Gateway picks its aliases (deepseek-v4.1-flash builds and 
 # native backend: Claude tiers, no gateway
 nat_a="$tmp/nat_a"; mkdir -p "$nat_a"
 render --project "$nat_a" --backend native --default-mode auto --preset recommended --dry-run > "$tmp/nat_a.out" 2>/dev/null
-check "native dry-run fills Claude tiers with no gateway" 'grep -qE "^backend +native$" "$tmp/nat_a.out" && grep -qE "^architect +fable +recommended, claude tiers$" "$tmp/nat_a.out" && grep -qE "^cross-reviewer +fable +recommended, claude tiers$" "$tmp/nat_a.out" && grep -qE "^builder +haiku +recommended, claude tiers$" "$tmp/nat_a.out"'
+check "native dry-run fills Claude tiers with no gateway" 'grep -qE "^backend +native$" "$tmp/nat_a.out" && grep -qE "^architect +fable +recommended, claude tiers$" "$tmp/nat_a.out" && grep -qE "^cross-reviewer +fable +recommended, claude tiers$" "$tmp/nat_a.out" && grep -qE "^builder +sonnet +recommended, claude tiers$" "$tmp/nat_a.out"'
 check "native refuses a gateway alias" '! render --project "$nat_a" --backend native --preset recommended --main claude-sonnet 2>"$tmp/nat_a.err" && grep -q "is not a Claude tier" "$tmp/nat_a.err"'
 check "native refuses --base-url and --model-info" '! render --project "$nat_a" --backend native --base-url u --preset recommended --dry-run 2>/dev/null && ! render --project "$nat_a" --backend native --model-info "$gw" --preset recommended --dry-run 2>/dev/null'
 check "an unknown backend is refused" '! render --project "$nat_a" --backend cloud --dry-run 2>/dev/null'
@@ -985,11 +989,11 @@ nat_s="$tmp/nat_s"; mkdir -p "$nat_s"
 render --project "$nat_s" --base-url u --default-mode direct --review off $ALL >/dev/null 2>&1
 check "switching to native without models asks for them instead of keeping gateway aliases" '! render --project "$nat_s" --backend native --default-mode direct --review off --dry-run 2>"$tmp/nat_s.err" && grep -q "missing --main" "$tmp/nat_s.err"'
 render --project "$nat_s" --backend native --default-mode direct --review off --preset recommended >/dev/null 2>&1
-check "switching to native drops the gateway keys and the old aliases" 'node -e "const e=require(\"$nat_s/.claude/settings.local.json\").env,c=require(\"$nat_s/.claude/gateway-router.json\");process.exit(c.backend===\"native\"&&c.models.builder===\"haiku\"&&!(\"ANTHROPIC_BASE_URL\" in e)&&!(\"ANTHROPIC_DEFAULT_SONNET_MODEL\" in e)?0:1)"'
+check "switching to native drops the gateway keys and the old aliases" 'node -e "const e=require(\"$nat_s/.claude/settings.local.json\").env,c=require(\"$nat_s/.claude/gateway-router.json\");process.exit(c.backend===\"native\"&&c.models.builder===\"sonnet\"&&!(\"ANTHROPIC_BASE_URL\" in e)&&!(\"ANTHROPIC_DEFAULT_SONNET_MODEL\" in e)?0:1)"'
 nat_r="$tmp/nat_r"; mkdir -p "$nat_r"
 render --project "$nat_r" --backend native --default-mode auto --preset recommended >/dev/null 2>&1
 check "the native direct table names each tier as the model it is, not the role pinned to it" 'grep -q "| .sonnet. | sonnet |" "$nat_s/CLAUDE.local.md" && grep -q "| .haiku. | haiku |" "$nat_s/CLAUDE.local.md"'
-check "native routed names the Claude tiers in its block and renders every role on one" 'grep -q "run on the Claude tier they name" "$nat_r/CLAUDE.local.md" && ! grep -q "maps to an alias" "$nat_r/CLAUDE.local.md" && grep -q "^model: opus$" "$nat_r/.claude/agents/judge.md" && grep -q "^model: haiku$" "$nat_r/.claude/agents/builder.md"'
+check "native routed names the Claude tiers in its block and renders every role on one" 'grep -q "run on the Claude tier they name" "$nat_r/CLAUDE.local.md" && ! grep -q "maps to an alias" "$nat_r/CLAUDE.local.md" && grep -q "^model: opus$" "$nat_r/.claude/agents/judge.md" && grep -q "^model: sonnet$" "$nat_r/.claude/agents/builder.md"'
 nat_old="$tmp/nat_old"; mkdir -p "$nat_old/.claude"; echo '{"version":1,"profile":"solo"}' > "$nat_old/.claude/gateway-router.json"
 check "a config with no backend field still means a gateway, where an unmapped tier is blocked" '! HOOK_CWD="$nat_old" pinj "$NOMODEL" 2>/dev/null'
 
@@ -997,7 +1001,7 @@ check "a config with no backend field still means a gateway, where an unmapped t
 # native: every role is chosen on its own, since a project can start in any mode
 nat_l="$tmp/nat_l"; mkdir -p "$nat_l"
 render --project "$nat_l" --backend native --default-mode direct --review on --preset recommended --dry-run > "$tmp/nat_l.out" 2>/dev/null
-check "native recommends every slot, the tier slots included, and fixes none" 'grep -qE "^architect +fable +recommended, claude tiers$" "$tmp/nat_l.out" && grep -qE "^builder +haiku +recommended, claude tiers$" "$tmp/nat_l.out" && grep -qE "^bulk-reader +haiku +recommended, claude tiers$" "$tmp/nat_l.out" && ! grep -q fixed "$tmp/nat_l.out"'
+check "native recommends every slot, the tier slots included, and fixes none" 'grep -qE "^architect +fable +recommended, claude tiers$" "$tmp/nat_l.out" && grep -qE "^builder +sonnet +recommended, claude tiers$" "$tmp/nat_l.out" && grep -qE "^bulk-reader +haiku +recommended, claude tiers$" "$tmp/nat_l.out" && ! grep -q fixed "$tmp/nat_l.out"'
 check "a tier flag is honoured on a Claude plan in any start mode" 'render --project "$nat_l" --backend native --builder opus --preset recommended --dry-run 2>/dev/null | grep -qE "^builder +opus +flag$"'
 # native init never rewrites a project's own settings
 nat_k="$tmp/nat_k"; mkdir -p "$nat_k/.claude"
@@ -1140,7 +1144,7 @@ check "a dry run of a version 1 gateway setup shows what is stored, without the 
 check "a slot a version 1 gateway setup lacks is not written without the model list" '! render --project "$gs" --base-url u >/dev/null 2>"$tmp/gs.err" && grep -qxF "render.mjs: --reasoner is new for this setup: pass --reasoner <alias>, or --model-info so one can be recommended" "$tmp/gs.err" && grep -q profile "$gs/.claude/gateway-router.json"'
 check "with the model list it is" 'render --project "$gs" --base-url u --model-info "$gw" --dry-run 2>/dev/null | grep -E "^cross-reviewer +gpt-terra +recommended" >/dev/null'
 # helpers of the architect and reasoner run on the builder's model
-check "native routed helpers name the builder's tier" 'grep -q "with .model: haiku. and .effort: high." "$nat_r/.claude/agents/architect.md" && ! grep -q "model: sonnet" "$nat_r/.claude/agents/reasoner.md"'
+check "native routed helpers name the builder's tier" 'grep -q "with .model: sonnet. and .effort: high." "$nat_r/.claude/agents/architect.md"'
 hm="$tmp/hm"; mkdir -p "$hm"; render --project "$hm" --base-url u $ALL >/dev/null 2>&1
 check "gateway routed helpers name the sonnet tier and its alias" 'grep -q "with .model: sonnet. (c here) and" "$hm/.claude/agents/architect.md" && ! grep -q "{{" "$hm/.claude/agents/reasoner.md"'
 # the ledger belongs to the routed profile: remove keeps it whole, and no hook follows its pointer elsewhere
@@ -1169,6 +1173,7 @@ check "one whose definition cannot be read is left as dispatched" '[ -z "$(pinj 
 rg_commit refs; git -C "$rg" branch -q other HEAD~1
 rgate "$(pre cross-reviewer 'Push-Review: yes' tuP1)"; rgate "$(post tuP1 cross-reviewer 'Push-Review: yes' "$(said agP1 'VERDICT: approve')")"
 check "an approved HEAD releases a push that names it" 'rgate "$(bash_cmd "git push")" && rgate "$(bash_cmd "git push -u origin HEAD")" && rgate "$(bash_cmd "git push origin main")" && rgate "$(bash_cmd "git push --force-with-lease origin HEAD:refs/heads/x")"'
+check "git.exe and Git are git typed plainly: an approved HEAD releases them; a path in front still holds" 'rgate "$(bash_cmd "git.exe push")" && rgate "$(bash_cmd "Git push origin HEAD")" && held "/usr/bin/git push"'
 check "a push of another branch, of several refs or of everything is held" 'held "git push origin other" && held "git push origin main other" && held "git push --all" && held "git push origin --tags" && held "git push origin other:main"'
 check "that hold says how to push the reviewed commit" '(cd "$rg" && env "${CLEAN[@]}" node "$HOOKS/$RG" <<<"$(bash_cmd "git push origin other")" 2>&1 >/dev/null || true) | grep -q "git push <remote> HEAD"'
 check "a delete sends no commit" 'rgate "$(bash_cmd "git push origin --delete old")"'
@@ -1740,7 +1745,7 @@ rm -rf "$S" "$sp/.claude/briefs/ACTIVE"; PL "" init --brief .claude/briefs/one.m
 check "per session: an empty pointer of its own, as the pane writes it, takes a session off the checkout ledger" '[ "$(psedit E2)" = 2 ] && [ "$(psedit E1)" = 0 ] && [ "$(psbuild E1)" = 0 ] && PL E1 resume | grep -q "no active ledger"'
 
 # init in a session aiven-ai-gateway launched: the launcher sets the gateway, the tier models and the session's model
-lrender() { ANTHROPIC_BASE_URL=https://ai.aiven.io ANTHROPIC_AUTH_TOKEN="${LTOKEN-}" ANTHROPIC_DEFAULT_OPUS_MODEL="${LOPUS-l-opus}" ANTHROPIC_DEFAULT_FABLE_MODEL=l-fable ANTHROPIC_DEFAULT_SONNET_MODEL=l-sonnet ANTHROPIC_DEFAULT_HAIKU_MODEL=l-haiku node skills/init/render.mjs "$@"; }
+lrender() { ANTHROPIC_BASE_URL=https://ai.aiven.io ANTHROPIC_AUTH_TOKEN="${LTOKEN-}" ANTHROPIC_DEFAULT_OPUS_MODEL="${LOPUS-l-opus}" ANTHROPIC_DEFAULT_FABLE_MODEL=l-fable ANTHROPIC_DEFAULT_SONNET_MODEL=l-sonnet ANTHROPIC_DEFAULT_HAIKU_MODEL=l-haiku node skills/init/render.mjs --status-line off "$@"; }
 envkeys() { node -e "const e=(JSON.parse(require('fs').readFileSync('$1/.claude/settings.local.json','utf8'))||{}).env||{};console.log(Object.keys(e).sort().join())"; }
 ln1="$tmp/ln1"; mkdir -p "$ln1"
 lrender --project "$ln1" --base-url https://ai.aiven.io --default-mode direct --review off $ALL > /dev/null 2> "$tmp/ln1.err"

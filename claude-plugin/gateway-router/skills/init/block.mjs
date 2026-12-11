@@ -102,6 +102,21 @@ function enforcement(gates) {
     : "Gates are off (`GATEWAY_ROUTER_GATES=off`): no hook restricts the main session, sets a default tier or holds a push. Name the tier on every dispatch yourself, and keep to the mode the user picked.";
 }
 
+// limit-router: how the session plans around the user's plan limits and splits work with Codex.
+function budgetSection(plan) {
+  const codex = plan.providers?.codex?.approved;
+  return [
+    "### Budget and the Claude/Codex split",
+    "",
+    "The user's plans have usage limits. Each prompt carries a `Budget:` line (from the status line); `node .claude/ledger.mjs plan-budget` shows both plans and the proposed split. Plan your next moves with it:",
+    "- `ok`: work normally. `tight`: smaller dispatches, lower effort, short main-session turns (the hook already lowers effort one level). `low`: checkpoint the ledger now, then follow the budget gate. `exhausted`: record state, `node .claude/ledger.mjs pause`, stop; Claude Code continues after the reset.",
+    "- Never move code-writing to a cheaper Claude tier to save budget. Code is written on the builder's model, by Codex, or after the reset.",
+    codex
+      ? `- Codex (the user's ChatGPT plan) is approved${plan.providers.codex.model ? ` on \`${plan.providers.codex.model}\`` : ""}. In a ledger, give each build task a provider (\`add-task --provider claude|codex|auto\`, or \`plan-budget --apply\` for auto tasks) and run Codex tasks with \`node .claude/handoff.mjs codex --task <id>\`; outside a ledger, write the task to a file and run \`node .claude/handoff.mjs codex --prompt-file <file>\`. Run either in the background (Bash with run_in_background): Codex can take up to 30 minutes, longer than a foreground command may run. The ledger check decides done, not Codex. The cross-reviewer runs Codex's review, a second vendor's eyes.`
+      : "- Codex is not approved here: everything runs on Claude. The user can approve Codex by rerunning /gateway-router:init.",
+  ];
+}
+
 export function perTaskBlock(plan) {
   const { models, defaultMode, review, gates } = plan;
   const { editing, router } = sessionModels(plan);
@@ -124,6 +139,8 @@ export function perTaskBlock(plan) {
     "In `auto` nobody edits yet: propose a mode in one line (\"Looks like *design*: one spec, one review gate. Go?\") and let the user pick it. Until they do, only dispatch.",
     "",
     ...reviewSection(plan),
+    "",
+    ...budgetSection(plan),
     "",
     "### Compact instructions",
     "",

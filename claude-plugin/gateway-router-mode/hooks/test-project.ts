@@ -12,8 +12,11 @@ export async function project($: Test[0], on: Test[1], files: Record<string, str
   const rawWrites: string[] = []
   let seen: readonly string[] = []
   // The engine hands the hook an absolute path; a file the test did not name is keyed from .claude/ on.
-  const key = (path: string) =>
-    [...Object.keys(files), MODE_FILE, REVIEW_FILE].find(k => path.endsWith(k)) ?? path.slice(Math.max(0, path.indexOf('.claude/')))
+  // On Windows the engine hands over backslashed paths; the files are keyed with forward slashes.
+  const key = (raw: string) => {
+    const path = raw.replace(/\\/g, '/')
+    return [...Object.keys(files), MODE_FILE, REVIEW_FILE].find(k => path.endsWith(k)) ?? path.slice(Math.max(0, path.indexOf('.claude/')))
+  }
   on('prompt.submit', async (_$, e) => {
     seen = e.context ?? []
     return { text: e.text }

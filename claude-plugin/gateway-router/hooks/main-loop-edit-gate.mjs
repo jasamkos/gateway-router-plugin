@@ -1,8 +1,8 @@
 // PreToolUse gate: main session dispatches, it does not edit code or its own Claude Code setup.
 // Redirects to the builder agent. Docs and other config stay editable. Subagents exempt.
-// A guardrail against drift, not a sandbox: a shell command it does not parse still writes.
+// A guardrail against drift, not a sandbox: a shell command it does not parse still writes. Bash and PowerShell alike.
 import { basename, extname } from "node:path";
-import { readInput, skipGates, gatesInactive, projectDir, isPerTask, choiceOf, sessionOf, block } from "./common.mjs";
+import { readInput, skipGates, gatesInactive, projectDir, isPerTask, choiceOf, sessionOf, block, isShellTool } from "./common.mjs";
 
 const CODE_EXTS = new Set([
   ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".rs", ".java", ".kt", ".scala",
@@ -11,6 +11,7 @@ const CODE_EXTS = new Set([
 ]);
 const CODE_BASENAMES = new Set(["makefile", "dockerfile", "justfile", "rakefile", "gemfile", "procfile"]);
 const SEGMENT_SEPARATORS = /\|\||&&|;|\|/;
+const PS_WRITE = /\b(Set-Content|Add-Content|Out-File|New-Item|Copy-Item|Move-Item|sc|ac)\b|::(WriteAll|AppendAll)/i;
 
 function isCodePath(p) {
   if (!p) return false;
@@ -48,7 +49,17 @@ function teeTarget(tokens) {
   return tokens.slice(teeIndex + 1).filter((t) => t !== "-a").find((t) => isGuardedPath(t)) ?? null;
 }
 
-function guardedPathFromBash(cmd) {
+// Every word a PowerShell command could name a file with: split on spaces, quotes, brackets, commas,
+// semicolons and =, with -Param: prefixes and backslashes normalised.
+function psWords(cmd) {
+  return cmd
+    .replace(/\\/g, "/")
+    .split(/[\s"'`(),;=\[\]{}]+/)
+    .map((w) => w.replace(/^-[A-Za-z]+:/, ""))
+    .filter(Boolean);
+}
+
+function guardedPathFromBash(cmd, powershell = false) {
   for (const m of cmd.matchAll(/>>?\s*(\S+)/g)) {
     const target = stripQuotes(m[1]);
     if (isGuardedPath(target)) return target;
@@ -64,6 +75,9 @@ function guardedPathFromBash(cmd) {
   }
 
   if (cmd.includes(".write(")) return tokens.find((t) => isGuardedPath(t)) ?? null;
+  // PowerShell only: a writing cmdlet or .NET file call, with the target anywhere among its words. In Bash,
+  // words such as sc or ac are ordinary text.
+  if (powershell && PS_WRITE.test(cmd)) return psWords(cmd).find((t) => isGuardedPath(t)) ?? null;
   return null;
 }
 
@@ -76,8 +90,8 @@ const skip = skipGates(input);
 if (skip && !perTask) process.exit(0);
 
 const path =
-  input.tool_name === "Bash"
-    ? guardedPathFromBash(String(input.tool_input?.command ?? ""))
+  isShellTool(input.tool_name)
+    ? guardedPathFromBash(String(input.tool_input?.command ?? ""), input.tool_name === "PowerShell")
     : input.tool_input?.file_path ?? input.tool_input?.notebook_path ?? "";
 if (!isGuardedPath(path)) process.exit(0);
 

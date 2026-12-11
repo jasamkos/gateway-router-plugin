@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { ACTIVE_FILE, MODE_FILE, MODES_V2, REVIEW_FILE, SESSIONS_DIR, TASK_MODES, choiceFileText, resolveState, sessionFiles, statusText } from './mode-core.ts'
 
@@ -15,7 +15,7 @@ const CORE = join(dirname(fileURLToPath(import.meta.url)), '../../gateway-router
 const CONFIG = '{"version":2,"defaultMode":"direct","review":"off","models":{"main":"claude-haiku"}}'
 
 test('mode names and file names match the core plugin', async () => {
-  const core = await import(join(CORE, 'common.mjs'))
+  const core = await import(pathToFileURL(join(CORE, 'common.mjs')).href)
   assert.deepEqual(TASK_MODES, core.TASK_MODES)
   assert.deepEqual(MODES_V2.map(m => m.id), core.TASK_MODES)
   assert.equal(MODE_FILE, core.MODE_FILE)
@@ -67,7 +67,7 @@ test('the core edit gate lets a code edit through after direct', () => assert.eq
 test('the core edit gate blocks a code edit after quick', () => assert.equal(editExit('quick'), 2))
 
 test('session file names match the core plugin', async () => {
-  const core = await import(join(CORE, 'common.mjs'))
+  const core = await import(pathToFileURL(join(CORE, 'common.mjs')).href)
   assert.equal(SESSIONS_DIR, core.SESSIONS_DIR)
   assert.equal(ACTIVE_FILE, core.ACTIVE_FILE)
   assert.deepEqual(sessionFiles('S1'), { mode: `${core.sessionDir('S1')}/MODE`, review: `${core.sessionDir('S1')}/REVIEW`, active: `${core.sessionDir('S1')}/ACTIVE` })
@@ -89,4 +89,37 @@ function sessionEditExit(sid) {
 test('the core edit gate reads the pick of the session it runs for', () => {
   assert.equal(sessionEditExit('S1'), 2)
   assert.equal(sessionEditExit('S2'), 0)
+})
+
+// limit-router: the pane judges the plan's usage as the core does.
+test('budget thresholds and the usage mirror match the core', async () => {
+  const core = await import(pathToFileURL(join(CORE, 'budget.mjs')).href)
+  const { BUDGET_DEFAULTS, USAGE_FILE } = await import('./mode-core.ts')
+  assert.deepEqual(BUDGET_DEFAULTS, core.DEFAULT_BUDGET)
+  assert.equal(USAGE_FILE, core.PROJECT_MIRROR)
+})
+test('the pane reads the same level from the same usage as the core', async () => {
+  const core = await import(pathToFileURL(join(CORE, 'budget.mjs')).href)
+  const core_ = core
+  const nowS = Math.floor(Date.now() / 1000)
+  for (const pct of [10, 70, 86, 99]) {
+    const claude = { five_hour: { pct, resets_at: nowS + 7200 }, seven_day: { pct: 5, resets_at: nowS + 400000 }, ts: nowS }
+    const pane = state({ usage: { kind: 'ok', text: JSON.stringify({ claude }) } }).budget.level
+    assert.equal(pane, core.levelOf(claude, core.budgetSettings(V2)).level, `at ${pct}%`)
+  }
+  assert.equal(state({}).budget, null)
+  // An exhausted mark: ended by a 5-hour reset after it (the week tight), kept by one before it (out of date),
+  // kept by one still ahead. Each must read the same in the pane and the core.
+  const marks = [
+    { five_hour: { pct: 99, resets_at: nowS - 60 }, seven_day: { pct: 82, resets_at: nowS + 400000 }, ts: nowS - 3600, exhausted: true },
+    { five_hour: { pct: 40, resets_at: nowS - 7200 }, seven_day: { pct: 20, resets_at: nowS + 400000 }, ts: nowS - 60, exhausted: true },
+    { five_hour: { pct: 99, resets_at: nowS + 600 }, seven_day: { pct: 20, resets_at: nowS + 400000 }, ts: nowS - 60, exhausted: true },
+  ]
+  const expected = ['tight', 'exhausted', 'exhausted']
+  marks.forEach((claude, i) => {
+    const pane = state({ usage: { kind: 'ok', text: JSON.stringify({ claude }) } }).budget.level
+    const core = core_.levelOf(claude, core_.budgetSettings(V2)).level
+    assert.equal(core, expected[i], `core, mark ${i}`)
+    assert.equal(pane, core, `pane, mark ${i}`)
+  })
 })

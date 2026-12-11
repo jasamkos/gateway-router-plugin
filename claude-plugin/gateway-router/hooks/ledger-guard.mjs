@@ -3,7 +3,7 @@
 // every bound the ledger enforces would be advisory. Applies inside subagents too: the judge is one.
 // A guardrail against drift, not a sandbox: a shell command it does not parse still writes.
 import { resolve } from "node:path";
-import { readInput, gatesInactive, projectDir, profileOf, isPerTask, block, LEDGER_SUFFIX } from "./common.mjs";
+import { isShellTool, readInput, gatesInactive, projectDir, profileOf, isPerTask, block, LEDGER_SUFFIX } from "./common.mjs";
 
 const RULING = /ledger\.mjs["']?\s+ruling\b/;
 // Names under .claude/briefs, matched without regard to letter case: on a case-insensitive checkout
@@ -15,17 +15,22 @@ const POINTER = String.raw`\.claude\/briefs\/(sessions\/[^\/\s]+\/)?ACTIVE(\.loc
 const CHOICE = String.raw`\.claude\/briefs\/(MODE|REVIEW(\.reset|\.lock)?|review\.json|sessions)`;
 const LEDGER_FILE = new RegExp(`${LEDGER_SUFFIX.replaceAll(".", "\\.")}\\b`, "i");
 const SHELL_WRITE = /(>>?|\btee\b|\bsed\s+(-[a-zA-Z]*i|--in-place)|\bmv\b|\bcp\b|\brm\b|\.write\()/;
+// In the PowerShell tool only, its cmdlets and aliases that write, move or delete a file count as writes too.
+// (In Bash, words such as copy or del are ordinary text.)
+const PS_WRITE = /(>>?|\b(Set-Content|Add-Content|Out-File|Move-Item|Copy-Item|Remove-Item|New-Item|Rename-Item|Clear-Content|tee|sc|ac|mi|mv|cp|cpi|rm|ri|del|erase|move|copy|ren)\b|::(WriteAll|AppendAll|Move|Copy|Delete))/i;
 
 const input = readInput();
 // The ledger belongs to the routed profile; elsewhere a file named like one is just a file.
 if (gatesInactive(input) || profileOf(projectDir(input)) !== "routed") process.exit(0);
 const tool = input.tool_name;
-const command = String(input.tool_input?.command ?? "");
+// Windows writes .claude\briefs\MODE as often as .claude/briefs/MODE (PowerShell, and Git Bash in quotes):
+// every pattern below is written with slashes, so the command is matched with its backslashes as slashes.
+const command = String(input.tool_input?.command ?? "").replace(/\\/g, "/");
 const filePath = String(input.tool_input?.file_path ?? "");
 
 // agent_type alone is also set on a main thread started with --agent; a judge is a subagent, so agent_id too.
 const isJudge = Boolean(input.agent_id) && input.agent_type === "judge";
-if (tool === "Bash" && RULING.test(command) && !isJudge) {
+if (isShellTool(tool) && RULING.test(command) && !isJudge) {
   block([
     "LEDGER GUARD: only the judge records rulings.",
     'Dispatch `judge` with "Ledger-Task: <id>" and the disputed findings; it runs the evidence and rules.',
@@ -37,8 +42,8 @@ if (tool === "Bash" && RULING.test(command) && !isJudge) {
 // and `MODE::$DATA` are the file itself on Windows. In a command a space ends the name as well.
 const path = resolve(projectDir(input), filePath).replace(/\\/g, "/");
 const writes = (name, other) =>
-  tool === "Bash"
-    ? SHELL_WRITE.test(command) && (new RegExp(`${name}(?![\\w-]|\\.+[\\w-])`, "i").test(command) || Boolean(other?.test(command)))
+  isShellTool(tool)
+    ? (tool === "PowerShell" ? PS_WRITE : SHELL_WRITE).test(command) && (new RegExp(`${name}(?![\\w-]|\\.+[\\w-])`, "i").test(command) || Boolean(other?.test(command)))
     : (tool === "Edit" || tool === "Write") && (new RegExp(`${name}(?![\\w-]|[. ]+[\\w-])`, "i").test(path) || Boolean(other?.test(path)));
 if (isPerTask(projectDir(input)) && writes(CHOICE)) {
   block([

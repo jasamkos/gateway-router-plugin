@@ -36,6 +36,8 @@ import {
   resolveState,
   sessionFiles,
   statusText,
+  USAGE_FILE,
+  budgetPaneLines,
 } from './mode-core'
 
 const PANE = 'gateway-mode'
@@ -222,7 +224,9 @@ async function readState($: EngineInterface, config: ConfigV2, own: StateFiles):
   const pointer = active.kind === 'ok' ? active.text.trim() : ''
   // A pointer is a short path to a ledger file; anything else is not followed (the core hooks reject it too).
   const ledger = pointer && pointer.length <= MAX_POINTER_CHARS && pointer.endsWith('.ledger.json') ? await readFileState($, pointer) : null
-  return resolveState({ config, mode: modeFile, review, active, ledger, files: { mode, review: reviewName, active: activeName } })
+  // limit-router: the plan's usage, mirrored into the project by the core's status line.
+  const usage = await readFileState($, USAGE_FILE)
+  return resolveState({ config, mode: modeFile, review, active, ledger, usage, files: { mode, review: reviewName, active: activeName } })
 }
 
 async function ownFiles($: EngineInterface): Promise<StateFiles> {
@@ -291,8 +295,10 @@ async function pressed($: EngineInterface, done: Promise<Outcome>): Promise<void
   await update($, notice, n => ({ error: ok ? null : text, info: ok ? (left ?? null) : null, pending: ask ?? null, rev: n.rev + 1 }))
 }
 
-const v2LedgerLines = (state: State): string[] =>
-  state.ledger ? ledgerLines(state.ledger) : state.modeProblem?.startsWith('active ledger') ? [] : ledgerLines(null)
+const v2LedgerLines = (state: State): string[] => [
+  ...(state.ledger ? ledgerLines(state.ledger) : state.modeProblem?.startsWith('active ledger') ? [] : ledgerLines(null)),
+  ...budgetPaneLines(state.budget),
+]
 
 async function flipReview($: EngineInterface, config: ConfigV2): Promise<Outcome> {
   const state = await readState($, config, await ownFiles($))

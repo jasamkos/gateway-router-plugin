@@ -27,6 +27,8 @@ import {
   sessionOf,
 } from "./common.mjs";
 import { EFFORTS, activePath, load, findTask, taskIdFromPrompt, effortFor } from "./ledger.mjs";
+import { budgets } from "./budget.mjs";
+import { budgetHold } from "./budget-hold.mjs";
 
 const PURPOSE = {
   architect: "design, spec, plan",
@@ -88,6 +90,15 @@ function routeFor(type, config) {
 // The dispatch gate runs beside this hook and may count this dispatch before or after the read below. It
 // records the count it found (`stalled`) with the dispatch, so either order sizes the effort from the
 // dispatches that came before this one.
+function ledgerTask(cwd, sid, id) {
+  try {
+    const path = activePath(cwd, sid);
+    return path ? findTask(load(path), id) : null;
+  } catch {
+    return null;
+  }
+}
+
 function ledgerEffort(cwd, sid, prompt, toolUseId) {
   const id = taskIdFromPrompt(prompt);
   if (!id) return null;
@@ -179,14 +190,37 @@ if (!isRole) {
   }
 }
 
+// Budget: what the user's plans have left (budget.mjs). A task the plan gave to Codex, or building while
+// Claude is low and an approved Codex has room, goes to Codex through the handoff instead of a Claude agent.
+// Code is never sent to a cheaper Claude tier for budget's sake; it moves to Codex or waits for the reset.
+const budget = budgets(cwd);
+const enforce = budget.settings.enforce !== false;
+const taskId = taskIdFromPrompt(toolInput.prompt);
+const task = taskId ? ledgerTask(cwd, sessionOf(input), taskId) : null;
+const builds = isRole ? role === "builder" || role === "boilerplate-writer" : Boolean(task);
+const claudeLevel = budget.claude.level;
+const hold = budgetHold({ cwd, role, isRole, task, taskId, budget });
+if (hold) block(hold);
+
 // Effort the dispatcher passed stays. Otherwise the ledger task sizes its builder (or an outside agent
 // doing a builder's job), and an outside agent falls back to its route. Other roles keep their own default.
+// A tight budget takes one level off what that gives; a low one runs at low. Unknown (no report) changes nothing.
 if (next.effort === undefined) {
   const fromLedger = !isRole || role === "builder" ? ledgerEffort(cwd, sessionOf(input), next.prompt, input.tool_use_id) : null;
-  const effort = fromLedger ?? route.effort;
+  let effort = fromLedger ?? route.effort;
+  let capped = "";
+  if (enforce && effort && claudeLevel === "tight" && EFFORTS.indexOf(effort) > 0) {
+    effort = EFFORTS[EFFORTS.indexOf(effort) - 1];
+    capped = `, one level down: Claude budget ${claudeLevel}`;
+  } else if (enforce && claudeLevel === "low" && (effort ? EFFORTS.indexOf(effort) > 0 : builds)) {
+    // A build always runs at low (building is what spends the plan); any other role is lowered only from an
+    // effort this gate would set anyway, so the architect, judge and reviewers keep their own default.
+    effort = "low";
+    capped = ", Claude budget low";
+  }
   if (effort) {
     next = { ...next, effort };
-    changes.push(`set effort "${effort}"${fromLedger ? " from the ledger task" : ""}`);
+    changes.push(`set effort "${effort}"${fromLedger ? " from the ledger task" : ""}${capped}`);
   }
 }
 

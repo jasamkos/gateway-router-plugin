@@ -7,11 +7,15 @@ import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { profileOf, isPerTask, LEDGER_SUFFIX, ACTIVE_FILE, MODE_FILE, PID_FILE, sessionOf, sessionDir, stateFile, sessionIds, sessionPid } from "./common.mjs";
+import { budgets, describe, ADVICE } from "./budget.mjs";
 
 export const STATES = ["todo", "doing", "done", "blocked", "incomplete", "abandoned"];
 export const RULINGS = ["fix", "reject", "met", "restate", "escalate"];
 export const MODES = ["design", "build", "research"];
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+// Who builds a task. auto lets plan-budget split by what each approved plan has left; codex runs only when the
+// user approved it at init (handoff.mjs refuses otherwise).
+export const PROVIDERS = ["claude", "codex", "auto"];
 // Checks a model rules on rather than a command: a judge ruling, or the review gate itself.
 const RULED_CHECKS = ["judge", "review"];
 const isCommand = (t) => !RULED_CHECKS.includes(t.check);
@@ -363,6 +367,7 @@ function addTask(path, opts) {
   }
   if (opts.review && !["gate", "none"].includes(opts.review)) fail("--review must be gate or none");
   if (opts.effort && !EFFORTS.includes(opts.effort)) fail(`--effort must be one of ${EFFORTS.join(", ")}`);
+  if (opts.provider && !PROVIDERS.includes(opts.provider)) fail(`--provider must be one of ${PROVIDERS.join(", ")}`);
   return update(path, (ledger) => {
     if (findTask(ledger, opts.id)) fail(`task ${opts.id} already exists`);
     const task = newTask({
@@ -375,6 +380,8 @@ function addTask(path, opts) {
       review: opts.review ?? "none",
       // Sized by whoever wrote the plan; the model-pin hook applies it to the dispatch.
       effort: opts.effort ?? null,
+      // Who builds it; plan-budget decides for auto.
+      provider: opts.provider ?? "auto",
     });
     return { ledger: { ...ledger, tasks: [...ledger.tasks, task] }, out: `added ${opts.id}` };
   });
@@ -560,12 +567,14 @@ function record(path, list, opts) {
   return update(path, (ledger) => ({ ledger: { ...ledger, [list]: [...ledger[list], entry] }, out: `recorded in ${list}` }));
 }
 
-export function resumeView(ledger, path) {
+export function resumeView(ledger, path, budget = []) {
   const open = ledger.tasks.filter((t) => t.status !== "done" && t.status !== "abandoned");
   const lines = [
     `# Resume here: ${ledger.goal}`,
     `Mode: ${ledger.mode}. Brief: ${ledger.brief} (read it before dispatching). Ledger: ${path}`,
+    ...(activePause(ledger) ? [`Paused until ${ledger.paused.until} (${ledger.paused.reason}). Once the budget is back: node .claude/ledger.mjs unpause`] : []),
     `Tasks: ${ledger.tasks.map((t) => `${t.id} [${t.status}]`).join(", ") || "none yet"}`,
+    ...(budget.length ? ["", "## Budget", ...budget] : []),
     "",
     "## Open tasks",
     ...(open.length ? open.flatMap(taskLines) : ["none"]),
@@ -590,10 +599,130 @@ function taskLines(t) {
     `- ${t.id} [${t.status}] ${t.goal}`,
     `  criterion: ${t.criterion}`,
     `  check: ${t.check}${t.mutation ? ` | mutation: ${t.mutation}` : ""}`,
-    `  last: ${last}; review ${t.review}${t.review_passed ? " (approved)" : ""}; rounds ${t.rounds}; stalled ${t.dispatches_since_progress}${t.effort ? `; effort ${t.effort}` : ""}`,
+    `  last: ${last}; review ${t.review}${t.review_passed ? " (approved)" : ""}; rounds ${t.rounds}; stalled ${t.dispatches_since_progress}${t.effort ? `; effort ${t.effort}` : ""}${t.provider && t.provider !== "auto" ? `; provider ${t.provider}` : ""}`,
     ...t.rulings.map((r) => `  ruling ${r.ruling}: ${r.text}`),
     ...(t.incomplete ? [`  incomplete: ${t.incomplete.reason}; next decision: ${t.incomplete.next_decision}`] : []),
   ];
+}
+
+// --- budget -------------------------------------------------------------------------------
+
+function setProvider(path, id, provider) {
+  if (!PROVIDERS.includes(provider)) fail(`provider must be one of ${PROVIDERS.join(", ")}`);
+  return update(path, (ledger) => {
+    const task = findTask(ledger, id) ?? fail(`no task ${id}`);
+    if (isReviewTask(task)) fail(`${id} is a review gate; the cross-reviewer settles it (it runs Codex's review when Codex is approved)`);
+    if (task.provider === provider && task.provider_by !== "plan") return { ledger: null, out: `${id} already on ${provider}` };
+    // Set by hand: plan-budget leaves it alone from now on (provider_by "plan" marks its own choices).
+    return { ledger: withTask(ledger, id, () => ({ provider, provider_by: "hand" })), out: `${id} -> ${provider}` };
+  });
+}
+
+// An ISO time, a HH:MM later today (tomorrow if passed), or epoch seconds.
+function parseUntil(text, nowMs = Date.now()) {
+  if (/^\d{9,11}$/.test(text)) return new Date(Number(text) * 1000);
+  const hm = /^(\d{1,2}):(\d{2})$/.exec(text);
+  if (hm) {
+    const d = new Date(nowMs);
+    d.setHours(Number(hm[1]), Number(hm[2]), 0, 0);
+    if (d.getTime() <= nowMs) d.setDate(d.getDate() + 1);
+    return d;
+  }
+  const d = new Date(text);
+  return Number.isNaN(d.getTime()) ? fail(`--until must be an ISO time, HH:MM or epoch seconds, got "${text}"`) : d;
+}
+
+function pause(path, project, opts) {
+  // No --until: the reset of the binding Claude window, as the status line last reported it.
+  const resets = budgets(project).claude.resets_at;
+  const until = opts.until ? parseUntil(opts.until) : resets ? new Date(resets * 1000) : fail("--until needed: no Claude reset time is known yet");
+  const paused = { until: until.toISOString(), reason: opts.reason ?? "usage limit", ts: now() };
+  return update(path, (ledger) => ({ ledger: { ...ledger, paused }, out: `paused until ${paused.until}` }));
+}
+
+function unpause(path) {
+  return update(path, (ledger) => {
+    if (!ledger.paused) return { ledger: null, out: "not paused" };
+    const { paused: _gone, ...rest } = ledger;
+    return { ledger: rest, out: "resumed" };
+  });
+}
+
+// Room left on a provider's tightest window, in percent; an unknown one counts as half.
+function headroom(b) {
+  if (!b || b.level === "exhausted") return 0;
+  const used = Math.max(b.five_hour?.pct ?? 50, b.seven_day?.pct ?? 0);
+  return b.known ? 100 - used : 50;
+}
+
+const BIG = ["high", "xhigh", "max"];
+
+// Which provider each open build task should go to, from what each approved plan has left. A provider set
+// by hand (claude or codex) stays; auto is decided here. Review tasks always stay with the cross-reviewer.
+// The ledger's pause, or null once its time has passed: Claude Code continues by itself after a reset, and
+// nobody may have run unpause, so an old pause must not keep silencing the budget.
+export function activePause(ledger, nowMs = Date.now()) {
+  const p = ledger?.paused;
+  if (!p) return null;
+  const until = Date.parse(p.until ?? "");
+  return Number.isFinite(until) && until <= nowMs ? null : p;
+}
+
+export function splitPlan(ledger, b) {
+  const codexOn = Boolean(b.codex);
+  const claudeRoom = headroom(b.claude);
+  const codexRoom = codexOn ? headroom(b.codex) : -1;
+  const claudeLevel = b.claude.level === "unknown" ? "tight" : b.claude.level;
+  const open = ledger.tasks.filter((t) => !["done", "abandoned"].includes(t.status) && !isReviewTask(t));
+  return open.map((t) => {
+    // A provider an earlier plan-budget --apply chose is re-decided: the budget has moved since.
+    const set = t.provider_by === "plan" ? "auto" : t.provider ?? "auto";
+    if (set !== "auto") return { id: t.id, provider: set, why: "set on the task" };
+    if (!codexOn) return { id: t.id, provider: "claude", why: "Codex not approved" };
+    if (t.check === "judge") return { id: t.id, provider: "claude", why: "a judged claim stays with the Claude roles" };
+    const short = (level) => level === "exhausted" || level === "low";
+    const codexLevel = b.codex.level;
+    // Both short: the one that is not exhausted takes it; when both are, it waits on Claude for the reset.
+    if (short(claudeLevel) && short(codexLevel)) {
+      if (codexLevel !== "exhausted" && claudeLevel === "exhausted") return { id: t.id, provider: "codex", why: "Claude is exhausted; Codex is low but not out" };
+      return { id: t.id, provider: "claude", why: `Claude is ${claudeLevel} and Codex is ${codexLevel}: wait for a reset` };
+    }
+    if (short(claudeLevel)) return { id: t.id, provider: "codex", why: `Claude is ${claudeLevel}` };
+    if (short(codexLevel)) return { id: t.id, provider: "claude", why: `Codex is ${codexLevel}` };
+    // Both have room: big tasks to whichever has more, small ones to Codex while Claude is tight.
+    if (BIG.includes(t.effort)) return { id: t.id, provider: claudeRoom >= codexRoom ? "claude" : "codex", why: `big task, more room on ${claudeRoom >= codexRoom ? "Claude" : "Codex"}` };
+    if (claudeLevel === "tight") return { id: t.id, provider: "codex", why: "Claude is tight; small task" };
+    return { id: t.id, provider: "claude", why: "Claude has room" };
+  });
+}
+
+export function budgetLines(project) {
+  const b = budgets(project);
+  return [
+    `Claude: ${describe(b.claude)}. ${ADVICE[b.claude.level]}`,
+    `Codex: ${b.codex ? describe(b.codex) : "not approved (rerun /gateway-router:init to approve it)"}`,
+  ];
+}
+
+function planBudget(path, project, opts) {
+  const ledger = load(path);
+  const b = budgets(project);
+  const split = splitPlan(ledger, b);
+  const lines = ["## Budget", ...budgetLines(project), "", "## Split"];
+  lines.push(...(split.length ? split.map((s) => `- ${s.id} -> ${s.provider} (${s.why})`) : ["no open build tasks"]));
+  if (b.codex) lines.push("", "Review: cross-reviewer runs Codex's review (another vendor) via node .claude/handoff.mjs codex --review.");
+  lines.push("", "Codex tasks run with: node .claude/handoff.mjs codex --task <id>. Claude tasks dispatch builder with Ledger-Task: <id>.");
+  if (opts.apply) {
+    // Checked again under the lock: a task whose provider was set meanwhile keeps it.
+    const isAuto = (t) => t && (!t.provider || t.provider === "auto" || t.provider_by === "plan");
+    let applied = 0;
+    update(path, (l) => ((applied = 0), {
+      ledger: split.reduce((acc, s) => (isAuto(findTask(acc, s.id)) ? (applied++, withTask(acc, s.id, () => ({ provider: s.provider, provider_by: "plan" }))) : acc), l),
+      out: null,
+    }));
+    lines.push(`Applied to ${applied} auto task(s).`);
+  }
+  return lines.join("\n");
 }
 
 // --- CLI -----------------------------------------------------------------------------------
@@ -610,7 +739,7 @@ function positiveInt(value, fallback) {
   return n;
 }
 
-const FLAGS = ["take-over"];
+const FLAGS = ["take-over", "apply"];
 
 function parse(argv) {
   const positional = [];
@@ -638,6 +767,11 @@ const USAGE = `usage: node .claude/ledger.mjs <verb>
                                   once the user confirms the session that drove it has ended; without the flag another session's ledger is refused.
   add-task --id T1 --goal "<text>" --criterion "<text>" --check "<command>|judge" --mutation "<command>" [--review gate|none]
            [--effort low|medium|high|xhigh|max]   how hard the builder should think on this task
+           [--provider claude|codex|auto]         who builds it; auto (default) lets plan-budget decide
+  provider <id> claude|codex|auto  reassigns who builds a task
+  plan-budget [--apply]           both plans' usage and the proposed Claude/Codex split; --apply sets it on auto tasks
+  pause [--until <ISO|HH:MM|epoch>] [--reason "<text>"]   holds the work until a reset (default: Claude's next reset)
+  unpause                         clears the pause once the budget is back
   status <id> todo|doing|blocked|incomplete|abandoned [--reason … --attempted … --next-decision …]
   answer <id> --text "<the user's answer>"   records it as the user's decision and reopens a blocked task
   check <id>                      runs check + mutation; the only way a task becomes done
@@ -681,7 +815,15 @@ export function run(argv, project = process.env.CLAUDE_PROJECT_DIR || process.cw
     case "task":
       return { code: 0, text: JSON.stringify(findTask(ledger(), rest[0]) ?? fail(`no task ${rest[0]}`), null, 2) };
     case "resume":
-      return { code: 0, text: resumeView(ledger(), relative(project, path)) };
+      return { code: 0, text: resumeView(ledger(), relative(project, path), budgetLines(project)) };
+    case "provider":
+      return { code: 0, text: setProvider(path, rest[0], rest[1]) };
+    case "plan-budget":
+      return { code: 0, text: planBudget(path, project, opts) };
+    case "pause":
+      return { code: 0, text: pause(path, project, opts) };
+    case "unpause":
+      return { code: 0, text: unpause(path) };
     case "close":
       rmSync(pointerFile(project, sid), { force: true });
       return { code: 0, text: `closed; ${relative(project, path)} kept for the record` };

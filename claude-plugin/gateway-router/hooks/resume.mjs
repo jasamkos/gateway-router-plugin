@@ -6,7 +6,8 @@
 // id in the same Claude process, so its mode, review and ledger pointer move to the new id; the plugin's files in one
 // that holds no ledger, names no running Claude process and has not been touched for a week are removed.
 import { readInput, isInitialised, projectDir, profileOf, isPerTask, isVersion2, choiceOf, readChoice, hasPointer, gatesOff, sessionOf, sessionDir, sessionIds, sessionPid, sessionTouched, MODE_FILE, REVIEW_FILE, REVIEW_CLAIM, REVIEWS, PID_FILE } from "./common.mjs";
-import { activePath, activeFile, load, resumeView, writeShim, writePid, withLock, processAlive, LedgerError } from "./ledger.mjs";
+import { activePath, activeFile, load, resumeView, writeShim, writePid, withLock, processAlive, LedgerError, budgetLines } from "./ledger.mjs";
+import { writeToolShims } from "./shims.mjs";
 import { linkSync, lstatSync, mkdirSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
@@ -205,7 +206,7 @@ function ledgerView(project, sid) {
       "A gateway-router ledger is active. Continue from it, not from memory: what is done, open and decided is below.",
       "Read the brief before the next dispatch. Ledger commands: node .claude/ledger.mjs help.",
       "",
-      resumeView(load(path), relative(project, path)),
+      resumeView(load(path), relative(project, path), budgetLines(project)),
     ];
   } catch (e) {
     if (!(e instanceof LedgerError)) throw e;
@@ -224,6 +225,11 @@ try {
 } catch (e) {
   if (!(e instanceof LedgerError)) throw e;
   process.stderr.write(`resume: ${e.message}\n`);
+}
+try {
+  for (const note of writeToolShims(project).skipped) process.stderr.write(`resume: ${note}\n`);
+} catch (e) {
+  process.stderr.write(`resume: could not write the limit-router shims: ${e.message}\n`);
 }
 
 const sid = sessionOf(input);

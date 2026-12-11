@@ -12,7 +12,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
-import { readInput, gatesInactive, projectDir, profileOf, configInvalid, isPerTask, choiceOf, hasPointer, sessionOf, roleOf, resultText, block } from "./common.mjs";
+import { isShellTool, readInput, gatesInactive, projectDir, profileOf, configInvalid, isPerTask, choiceOf, hasPointer, sessionOf, roleOf, resultText, block } from "./common.mjs";
 import { lastVerdict } from "./dispatch-state.mjs";
 import { withLock, LedgerError } from "./ledger.mjs";
 
@@ -29,7 +29,8 @@ const statePath = (cwd) => join(cwd, ".claude", "briefs", "review.json");
 // Words in front of a command that still run it, shells that run their argument as code, and git's global
 // options whose value is the next word.
 const WRAPPERS = ["sudo", "command", "env", "exec", "time", "nohup", "builtin", "noglob", "if", "then", "else", "elif", "do", "while", "until", "!"];
-const SHELLS = ["eval", "sh", "bash", "zsh", "dash", "ksh"];
+// PowerShell's own ways to run a string as code count as shells too.
+const SHELLS = ["eval", "sh", "bash", "zsh", "dash", "ksh", "pwsh", "powershell", "cmd", "invoke-expression", "iex", "start-process"];
 const GIT_VALUE_GLOBALS = ["-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"];
 const PUSH_TEXT = /\bgit\b[\s\S]*\bpush\b|\bgh\b[\s\S]*\bpr\b[\s\S]*\bcreate\b/;
 const unquote = (word) => word.replace(/[\ue000-\ue0ff]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xe000)).replace(/^["']|["']$/g, "");
@@ -51,8 +52,10 @@ function readCommand(tokens, here) {
   let i = 0;
   while (i < tokens.length && (/^\w+=/.test(tokens[i]) || WRAPPERS.includes(tokens[i]))) i++;
   if (i === tokens.length) return tokens.length ? "other" : null;
-  const name = tokens[i].split("/").pop();
-  const plain = i === 0 && name === tokens[i];
+  // A Windows path or git.exe names the same program.
+  const name = tokens[i].split(/[\/\\]/).pop().replace(/\.exe$/i, "").toLowerCase();
+  // Plain: nothing in front and no path. git.exe and Git (Windows is case-insensitive) are still plain git.
+  const plain = i === 0 && !/[\/\\]/.test(tokens[i]);
   if (SHELLS.includes(name)) {
     return PUSH_TEXT.test(tokens.slice(i + 1).map(unquote).join(" ")) ? { dir: here, named: false, plain: false, args: [], globals: "" } : "other";
   }
@@ -239,7 +242,7 @@ if (input.tool_name === "SubagentHandback") {
   process.exit(0);
 }
 
-if (input.tool_name === "Bash") {
+if (isShellTool(input.tool_name)) {
   const commands = readCommands(String(input.tool_input?.command ?? ""), here);
   const pushes = commands.filter((c) => c !== "other");
   if (!pushes.length) process.exit(0);
