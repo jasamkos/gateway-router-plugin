@@ -8,19 +8,19 @@
   "plugins": [
     {
       "name": "gateway-router",
-      "description": "Model routing for Claude Code on the Aiven LLM gateway. One setup per project; per task you pick the mode (direct: your session edits; quick, design, build, research: seven role agents with a ledger and a judge) and whether a push waits for a review by a separate reviewer agent. Subagents run on pinned cheaper tiers and effort follows the task. Works on a Claude plan with no gateway too.",
+      "description": "Role routing for Claude Code that plans around your plan limits. Seven role agents on pinned models, task modes with a ledger and a judge, a push review, and an approved Claude/Codex split: when Claude runs low, build tasks go to Codex (your ChatGPT plan) and Codex reviews as a second vendor. Works on Claude Pro/Max with no gateway.",
       "category": "development",
       "author": {
-        "name": "Aiven AI Infra"
+        "name": "elraskoni"
       },
       "source": "./claude-plugin/gateway-router"
     },
     {
       "name": "gateway-router-mode",
-      "description": "A mod for gateway-router: a pane, the /gateway-mode and /gateway-review commands and a status line entry to pick, per task, the mode (auto, direct, quick, design, build, research) and whether a push waits for a review, and to see the ledger's progress. The main session is told the pick, and gateway-router's hooks enforce it.",
+      "description": "A pane, /gateway-mode and /gateway-review, and status line entries to pick the mode and push review per task and see the ledger and the plan budget. The main session is told the pick and the budget with every prompt.",
       "category": "development",
       "author": {
-        "name": "Aiven AI Infra"
+        "name": "elraskoni"
       },
       "source": "./claude-plugin/gateway-router-mode"
     },

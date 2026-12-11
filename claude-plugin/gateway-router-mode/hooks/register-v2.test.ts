@@ -346,3 +346,42 @@ test('a command redraws the open pane without a press', async ($, on) => {
   expect((await ui.find({ key: 'review' }))?.text).toBe('review: on (press to turn off)')
   await ui.unmount()
 })
+
+// limit-router: the plan's usage, mirrored into the project by the core's status line.
+const usageText = (pct: number, ageS = 0) => {
+  const nowS = Math.floor(Date.now() / 1000)
+  return JSON.stringify({ claude: { five_hour: { pct, resets_at: nowS + 7200 }, seven_day: { pct: 20, resets_at: nowS + 400000 }, ts: nowS - ageS } })
+}
+const V2_CODEX = '{"version":2,"defaultMode":"direct","review":"off","models":{"main":"claude-haiku"},"providers":{"codex":{"approved":true}}}'
+
+test('no usage reported: the status line and the prompt carry no budget', async ($, on) => {
+  const p = await project($, on, { '.claude/gateway-router.json': V2 })
+  expect(await prompt($, p)).not.toContain('Budget:')
+  expect(status(p)).toBe('mode: direct, review: off')
+})
+
+test('the prompt and the status line carry the budget, read fresh each time', async ($, on) => {
+  const p = await project($, on, { '.claude/gateway-router.json': V2_CODEX, '.claude/briefs/USAGE.json': usageText(40) })
+  const first = await prompt($, p)
+  expect(first).toContain('Budget: Claude ok, 40% of 5h')
+  expect(first).toContain('20% of week')
+  expect(first).toContain('Codex is approved: node .claude/ledger.mjs plan-budget shows the split.')
+  expect(status(p)).toBe('mode: direct, review: off, budget: ok')
+  p.files['.claude/briefs/USAGE.json'] = usageText(90)
+  const second = await prompt($, p)
+  expect(second).toContain('Budget: Claude low, 90% of 5h')
+  expect(second).toContain('Checkpoint the ledger now')
+  expect(status(p)).toBe('mode: direct, review: off, budget: low')
+})
+
+test('an old usage report reads as unknown, and Codex not approved is said', async ($, on) => {
+  const p = await project($, on, { '.claude/gateway-router.json': V2, '.claude/briefs/USAGE.json': usageText(40, 3600) })
+  const text = await prompt($, p)
+  expect(text).toContain('Budget: Claude unknown')
+  expect(text).toContain('Codex is not approved.')
+})
+
+test('a usage file that is not JSON is ignored', async ($, on) => {
+  const p = await project($, on, { '.claude/gateway-router.json': V2, '.claude/briefs/USAGE.json': '{oops' })
+  expect(await prompt($, p)).not.toContain('Budget:')
+})

@@ -26,6 +26,97 @@ export type ConfigV2 = {
   review?: string
   gates?: string
   models?: Record<string, string>
+  providers?: { codex?: { approved?: boolean; model?: string | null } }
+  budget?: Partial<BudgetSettings>
+}
+
+// limit-router: the plan's usage, as the core's status line mirrors it into the project (the pane reads project
+// files only). The thresholds match budget.mjs's DEFAULT_BUDGET; contract.check.mjs keeps them equal.
+export const USAGE_FILE = '.claude/briefs/USAGE.json'
+type Thresholds = { tight: number; low: number; exhausted: number }
+export type BudgetSettings = { five_hour: Thresholds; seven_day: Thresholds; grace_minutes: number; stale_minutes: number }
+export const BUDGET_DEFAULTS: BudgetSettings = {
+  five_hour: { tight: 70, low: 85, exhausted: 98 },
+  seven_day: { tight: 80, low: 90, exhausted: 98 },
+  grace_minutes: 30,
+  stale_minutes: 10,
+}
+export type BudgetLevel = 'ok' | 'tight' | 'low' | 'exhausted' | 'unknown'
+type Win = { pct: number; resets_at: number | null }
+export type Budget = { level: BudgetLevel; five_hour: Win | null; seven_day: Win | null; codex: boolean }
+const LEVEL_ORDER: BudgetLevel[] = ['ok', 'tight', 'low', 'exhausted']
+
+const winOf = (raw: unknown): Win | null => {
+  if (!raw || typeof raw !== 'object') return null
+  const w = raw as { pct?: unknown; resets_at?: unknown }
+  if (typeof w.pct !== 'number' || !Number.isFinite(w.pct)) return null
+  return { pct: Math.max(0, Math.min(100, w.pct)), resets_at: typeof w.resets_at === 'number' && w.resets_at > 0 ? w.resets_at : null }
+}
+
+function levelOfWin(w: Win | null, t: Thresholds, graceMinutes: number, nowS: number): BudgetLevel {
+  if (!w || (w.resets_at && w.resets_at <= nowS)) return 'ok'
+  const level: BudgetLevel = w.pct >= t.exhausted ? 'exhausted' : w.pct >= t.low ? 'low' : w.pct >= t.tight ? 'tight' : 'ok'
+  return level === 'low' && w.resets_at && w.resets_at - nowS <= graceMinutes * 60 ? 'tight' : level
+}
+
+// null when nothing was ever reported: a session on an API key or a gateway, or before the first reply.
+export function budgetFrom(usage: FileRead | undefined, config: ConfigV2 | null, nowMs: number): Budget | null {
+  if (!usage || usage.kind !== 'ok') return null
+  let claude: { five_hour?: unknown; seven_day?: unknown; ts?: unknown; exhausted?: unknown } | undefined
+  try {
+    claude = JSON.parse(usage.text)?.claude
+  } catch {
+    return null
+  }
+  if (!claude || typeof claude !== 'object') return null
+  const own = config?.budget ?? {}
+  const settings: BudgetSettings = {
+    ...BUDGET_DEFAULTS,
+    ...own,
+    five_hour: { ...BUDGET_DEFAULTS.five_hour, ...(own.five_hour ?? {}) },
+    seven_day: { ...BUDGET_DEFAULTS.seven_day, ...(own.seven_day ?? {}) },
+  }
+  const nowS = Math.floor(nowMs / 1000)
+  const five_hour = winOf(claude.five_hour)
+  const seven_day = winOf(claude.seven_day)
+  const codex = config?.providers?.codex?.approved === true
+  const stale = typeof claude.ts !== 'number' || nowS - claude.ts > settings.stale_minutes * 60
+  if (stale && claude.exhausted !== true) return { level: 'unknown', five_hour, seven_day, codex }
+  const a = levelOfWin(five_hour, settings.five_hour, settings.grace_minutes, nowS)
+  const b = levelOfWin(seven_day, settings.seven_day, settings.grace_minutes, nowS)
+  let level = LEVEL_ORDER.indexOf(a) >= LEVEL_ORDER.indexOf(b) ? a : b
+  const driver = LEVEL_ORDER.indexOf(b) > LEVEL_ORDER.indexOf(a) ? seven_day : (five_hour ?? seven_day)
+  if (claude.exhausted === true && !(driver?.resets_at && driver.resets_at <= nowS)) level = 'exhausted'
+  return { level, five_hour, seven_day, codex }
+}
+
+const clock = (s: number) => new Date(s * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
+export function budgetUsage(b: Budget): string {
+  const parts = [
+    ...(b.five_hour ? [`${Math.round(b.five_hour.pct)}% of 5h${b.five_hour.resets_at ? ` (resets ${clock(b.five_hour.resets_at)})` : ''}`] : []),
+    ...(b.seven_day ? [`${Math.round(b.seven_day.pct)}% of week`] : []),
+  ]
+  return parts.length ? parts.join(', ') : 'usage not reported'
+}
+
+const BUDGET_ADVICE: Record<BudgetLevel, string> = {
+  ok: 'Work normally.',
+  tight: 'Prefer lower effort and smaller dispatches; keep your own turns short.',
+  low: 'Checkpoint the ledger now; follow the budget gate (Codex if approved, else finish the current task and pause).',
+  exhausted: 'Record state, run node .claude/ledger.mjs pause, and stop; Claude Code continues after the reset.',
+  unknown: 'The last report is old (the status line has not run lately); plan conservatively.',
+}
+
+// The line each prompt carries.
+export function budgetPrompt(b: Budget): string {
+  return `Budget: Claude ${b.level}, ${budgetUsage(b)}. ${BUDGET_ADVICE[b.level]} Codex ${b.codex ? 'is approved: node .claude/ledger.mjs plan-budget shows the split' : 'is not approved'}.`
+}
+
+// The pane's lines under the ledger.
+export function budgetPaneLines(b: Budget | null): string[] {
+  if (!b) return ['Budget: not reported yet (it appears after the first reply on a Pro or Max plan)']
+  return [`Budget: Claude ${b.level}, ${budgetUsage(b)}`, `Codex: ${b.codex ? 'approved, builds and reviews when the budget says' : 'not approved (rerun /gateway-router:init to approve it)'}`]
 }
 
 export type Inputs = {
@@ -35,6 +126,9 @@ export type Inputs = {
   active: FileRead
   // The ledger the ACTIVE pointer names; null when there is no pointer to follow.
   ledger: FileRead | null
+  // limit-router: the usage mirror and the time to judge it at; both optional so older callers keep working.
+  usage?: FileRead
+  now?: number
   // The files the three reads came from, when not the checkout's: a problem names the file to fix.
   files?: Partial<StateFiles>
 }
@@ -63,6 +157,7 @@ export type State = {
   lockedTo: TaskMode | null
   ledger: Ledger | null
   gatesOff: boolean
+  budget: Budget | null
 }
 
 type ModeInfo = { id: TaskMode; hint: string; flow: string }
@@ -181,9 +276,10 @@ function configOk(config: ConfigV2 | null): boolean {
 export function resolveState(i: Inputs): State {
   const gatesOff = i.config?.gates === 'off'
   if (!configOk(i.config)) {
-    return { mode: null, modeProblem: CONFIG_FILE, modeAbsent: false, review: 'on', reviewProblem: CONFIG_FILE, lockedTo: null, ledger: null, gatesOff }
+    return { mode: null, modeProblem: CONFIG_FILE, modeAbsent: false, review: 'on', reviewProblem: CONFIG_FILE, lockedTo: null, ledger: null, gatesOff, budget: null }
   }
-  return { ...modeAnswer(i), ...reviewAnswer(i.review, i.config, i.files?.review ?? REVIEW_FILE), gatesOff }
+  const budget = budgetFrom(i.usage, i.config, i.now ?? Date.now())
+  return { ...modeAnswer(i), ...reviewAnswer(i.review, i.config, i.files?.review ?? REVIEW_FILE), gatesOff, budget }
 }
 
 export function statusText(s: State): string {
@@ -191,6 +287,7 @@ export function statusText(s: State): string {
     s.modeProblem ? `mode: unreadable (${s.modeProblem}), gates strict` : `mode: ${s.mode}`,
     s.reviewProblem ? `review: unreadable (${s.reviewProblem}), push review on` : `review: ${s.review}`,
     ...(s.gatesOff ? ['gates off'] : []),
+    ...(s.budget ? [`budget: ${s.budget.level}`] : []),
   ].join(', ')
 }
 
@@ -242,7 +339,7 @@ export function promptTextV2(s: State): string {
     : s.review === 'on'
       ? `Review is on. ${PUSH_REVIEW_ON}`
       : `Review is off. ${PUSH_REVIEW_OFF}`
-  return [modePromptV2(s), review].join(' ')
+  return [modePromptV2(s), review, ...(s.budget ? [budgetPrompt(s.budget)] : [])].join(' ')
 }
 
 function modePromptV2(s: State): string {

@@ -1,7 +1,9 @@
 {
   "name": "gateway-router-mode",
-  "version": "0.4.1",
-  "description": "A pane to pick the gateway-router task mode (quick, design, build, research); the main session is told the pick",
-  "author": { "name": "Aiven AI Infra" },
+  "version": "0.5.0",
+  "description": "A pane to pick the gateway-router task mode and see the plan budget; the main session is told both",
+  "author": {
+    "name": "elraskoni (based on Aiven AI Infra gateway-router-mode)"
+  },
   "types": "./types/index.d.ts"
 }
