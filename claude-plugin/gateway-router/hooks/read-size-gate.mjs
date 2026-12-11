@@ -67,9 +67,12 @@ function bigFileFromSegment(segment) {
   return files.find((f) => lineCount(f) > MIN_LINES) ?? null;
 }
 
+// Get-Content parameters that take a value; anything else with a dash (-Raw, -Wait, -Force) is a switch,
+// so the word after it is still a path.
+const PS_VALUE_FLAG = /^-(Path|LiteralPath|TotalCount|Head|First|Tail|Last|ReadCount|Encoding|Delimiter|Filter|Include|Exclude|Stream|Credential)(:.*)?$/i;
 function psTarget(words) {
   const at = words.findIndex((w) => /^-(Path|LiteralPath)$/i.test(w));
-  const files = at !== -1 ? [words[at + 1]] : words.slice(1).filter((w, i, all) => !w.startsWith("-") && !/^-/.test(all[i - 1] ?? "") && !/^\d+$/.test(w));
+  const files = at !== -1 ? [words[at + 1]] : words.slice(1).filter((w, i, all) => !w.startsWith("-") && !PS_VALUE_FLAG.test(all[i - 1] ?? "") && !/^\d+$/.test(w));
   return files.find((f) => lineCount(f) > MIN_LINES) ?? null;
 }
 

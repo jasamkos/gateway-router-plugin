@@ -114,6 +114,7 @@ L provider T1 claude >/dev/null
 check "low budget: a task set to claude still builds on Claude, at low effort" 'pin "$(builder T1)" | node -e "const u=JSON.parse(require(\"fs\").readFileSync(0,\"utf8\")).hookSpecificOutput.updatedInput;process.exit(u.effort===\"low\"?0:1)"'
 L provider T1 auto >/dev/null
 check "low budget: reading agents are not redirected" '[ "$(pin_exit "{\"tool_name\":\"Agent\",\"session_id\":\"S1\",\"tool_input\":{\"subagent_type\":\"bulk-reader\",\"prompt\":\"read\"}}")" = 0 ]'
+check "low budget: a role with no effort of its own keeps its default" '! for r in architect judge cross-reviewer; do pin "{\"tool_name\":\"Agent\",\"session_id\":\"S1\",\"tool_input\":{\"subagent_type\":\"$r\",\"prompt\":\"x\"}}" 2>/dev/null || true; done | grep -q "\"effort\""'
 check "the user escape skips the budget gate" '[ "$(pin_exit "$(builder T1)" GATEWAY_ROUTER_ALLOW_ANY_AGENT=1)" = 0 ]'
 nc="$tmp/nc"; gitrepo "$nc"; render --project "$nc" --backend native --preset recommended --codex off --status-line off >/dev/null 2>&1
 ncpin() { local got=0; (cd "$nc" && env "${CLEAN[@]}" node "$HOOKS/model-pin-gate.mjs" <<<"$1" >"$tmp/nc.out" 2>"$tmp/nc.err") || got=$?; echo "$got"; }
@@ -181,7 +182,9 @@ seq 1 400 > "$lp/big.py"
 L close >/dev/null
 printf 'build\n' > "$lp/.claude/briefs/sessions/S1/MODE" 2>/dev/null || { mkdir -p "$lp/.claude/briefs/sessions/S1"; printf 'build\n' > "$lp/.claude/briefs/sessions/S1/MODE"; }
 check "PowerShell Set-Content into code is a main-session edit" '[ "$(gate main-loop-edit-gate.mjs "$(ps "Set-Content -Path src/x.ts -Value 1")")" = 2 ] && [ "$(gate main-loop-edit-gate.mjs "$(ps "Get-ChildItem src")")" = 0 ]'
+check "PowerShell aliases count as edits only in PowerShell" '[ "$(gate main-loop-edit-gate.mjs "$(ps "sc src/x.ts 1")")" = 2 ] && [ "$(gate main-loop-edit-gate.mjs "{\"tool_name\":\"Bash\",\"session_id\":\"S1\",\"tool_input\":{\"command\":\"grep -n sc src/x.ts\"}}")" = 0 ]'
 check "PowerShell Get-Content of a big file is a whole read, a counted one is not" '[ "$(gate read-size-gate.mjs "$(ps "Get-Content big.py")")" = 2 ] && [ "$(gate read-size-gate.mjs "$(ps "Get-Content big.py -TotalCount 50")")" = 0 ] && [ "$(gate read-size-gate.mjs "$(ps "gc -Path big.py")")" = 2 ]'
+check "a switch such as -Raw takes no value: the file after it is still read whole" '[ "$(gate read-size-gate.mjs "$(ps "Get-Content -Raw big.py")")" = 2 ] && [ "$(gate read-size-gate.mjs "$(ps "Get-Content -Encoding utf8 big.py")")" = 2 ] && [ "$(gate read-size-gate.mjs "$(ps "Get-Content -TotalCount 40 big.py")")" = 0 ]'
 check "PowerShell cannot write the ledger" '[ "$(gate ledger-guard.mjs "$(ps "Set-Content .claude/briefs/f.ledger.json x")")" = 2 ]'
 bashc() { printf '{"tool_name":"Bash","session_id":"S1","tool_input":{"command":"%s"}}' "$1"; }
 check "PowerShell's write words count only in PowerShell: a Bash read that mentions them passes" '[ "$(gate ledger-guard.mjs "$(bashc "grep copy .claude/briefs/f.ledger.json")")" = 0 ] && [ "$(gate ledger-guard.mjs "$(ps "copy x .claude/briefs/f.ledger.json")")" = 2 ] && [ "$(gate ledger-guard.mjs "$(bashc "cp x .claude/briefs/f.ledger.json")")" = 2 ]'

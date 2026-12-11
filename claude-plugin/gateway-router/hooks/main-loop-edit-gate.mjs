@@ -49,7 +49,7 @@ function teeTarget(tokens) {
   return tokens.slice(teeIndex + 1).filter((t) => t !== "-a").find((t) => isGuardedPath(t)) ?? null;
 }
 
-function guardedPathFromBash(cmd) {
+function guardedPathFromBash(cmd, powershell = false) {
   for (const m of cmd.matchAll(/>>?\s*(\S+)/g)) {
     const target = stripQuotes(m[1]);
     if (isGuardedPath(target)) return target;
@@ -65,8 +65,9 @@ function guardedPathFromBash(cmd) {
   }
 
   if (cmd.includes(".write(")) return tokens.find((t) => isGuardedPath(t)) ?? null;
-  // PowerShell: a writing cmdlet or .NET file call, with the target anywhere among its words.
-  if (PS_WRITE.test(cmd)) return tokens.map((t) => t.replace(/[(),]/g, "")).map(stripQuotes).find((t) => isGuardedPath(t)) ?? null;
+  // PowerShell only: a writing cmdlet or .NET file call, with the target anywhere among its words. In Bash,
+  // words such as sc or ac are ordinary text.
+  if (powershell && PS_WRITE.test(cmd)) return tokens.map((t) => t.replace(/[(),]/g, "")).map(stripQuotes).find((t) => isGuardedPath(t)) ?? null;
   return null;
 }
 
@@ -80,7 +81,7 @@ if (skip && !perTask) process.exit(0);
 
 const path =
   isShellTool(input.tool_name)
-    ? guardedPathFromBash(String(input.tool_input?.command ?? ""))
+    ? guardedPathFromBash(String(input.tool_input?.command ?? ""), input.tool_name === "PowerShell")
     : input.tool_input?.file_path ?? input.tool_input?.notebook_path ?? "";
 if (!isGuardedPath(path)) process.exit(0);
 

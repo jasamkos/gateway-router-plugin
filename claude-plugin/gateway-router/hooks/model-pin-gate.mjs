@@ -237,7 +237,9 @@ if (next.effort === undefined) {
   if (enforce && effort && claudeLevel === "tight" && EFFORTS.indexOf(effort) > 0) {
     effort = EFFORTS[EFFORTS.indexOf(effort) - 1];
     capped = `, one level down: Claude budget ${claudeLevel}`;
-  } else if (enforce && claudeLevel === "low" && effort !== "low") {
+  } else if (enforce && claudeLevel === "low" && (effort ? EFFORTS.indexOf(effort) > 0 : builds)) {
+    // A build always runs at low (building is what spends the plan); any other role is lowered only from an
+    // effort this gate would set anyway, so the architect, judge and reviewers keep their own default.
     effort = "low";
     capped = ", Claude budget low";
   }

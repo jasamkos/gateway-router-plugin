@@ -702,9 +702,14 @@ function planBudget(path, project, opts) {
   if (b.codex) lines.push("", "Review: cross-reviewer runs Codex's review (another vendor) via node .claude/handoff.mjs codex --review.");
   lines.push("", "Codex tasks run with: node .claude/handoff.mjs codex --task <id>. Claude tasks dispatch builder with Ledger-Task: <id>.");
   if (opts.apply) {
-    const changes = split.filter((s) => findTask(ledger, s.id).provider === "auto" || !findTask(ledger, s.id).provider);
-    update(path, (l) => ({ ledger: changes.reduce((acc, s) => withTask(acc, s.id, () => ({ provider: s.provider })), l), out: null }));
-    lines.push(`Applied to ${changes.length} auto task(s).`);
+    // Checked again under the lock: a task whose provider was set meanwhile keeps it.
+    const isAuto = (t) => t && (!t.provider || t.provider === "auto");
+    let applied = 0;
+    update(path, (l) => ((applied = 0), {
+      ledger: split.reduce((acc, s) => (isAuto(findTask(acc, s.id)) ? (applied++, withTask(acc, s.id, () => ({ provider: s.provider }))) : acc), l),
+      out: null,
+    }));
+    lines.push(`Applied to ${applied} auto task(s).`);
   }
   return lines.join("\n");
 }
