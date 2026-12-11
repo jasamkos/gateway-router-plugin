@@ -21,7 +21,7 @@ Contents: [Quick start](#quick-start) · [Everyday commands](#everyday-commands)
 
 2. Install the plugin, in Claude Code:
 
-       /plugin marketplace add aiven/aiven-internal-ai-infra
+       /plugin marketplace add jasamkos/gateway-router-plugin
        /plugin install gateway-router@aiven-internal-ai-infra
 
 3. Install the mode pane, which lets you pick the mode and the push review per task:

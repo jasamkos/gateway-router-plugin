@@ -31,7 +31,7 @@ Why pinned aliases and not `smart-router` or `adaptive-router`: auto-routers cla
 
 ```
 aiven-llm claude
-/plugin marketplace add aiven/aiven-internal-ai-infra
+/plugin marketplace add jasamkos/gateway-router-plugin
 /plugin install gateway-router@aiven-internal-ai-infra
 /plugin install gateway-router-mode@aiven-internal-ai-infra   # optional: mode pane
 /gateway-router:init                                          # required, once per project
@@ -43,7 +43,7 @@ Restart Claude Code after init. The gates act only in projects where init ran, s
 
 The plugin packaging is Claude Code only, but the idea ports: roles are plain prompt text plus a pinned gateway alias. Point your coding agent at this repo and ask it to configure itself. For example:
 
-> Read https://github.com/aiven/aiven-internal-ai-infra, the section "Porting to another harness" in `claude-plugin/gateway-router/README.md`, and the role prompts in `claude-plugin/gateway-router/skills/init/templates/agents/`. Set up the same roles in this project for this harness. First show me the gateway's model aliases with prices and ask which alias I want for each role, and for the main session. Take the gateway URL and key from my environment, never write the key to a file, and keep the setup out of git.
+> Read https://github.com/jasamkos/gateway-router-plugin, the section "Porting to another harness" in `claude-plugin/gateway-router/README.md`, and the role prompts in `claude-plugin/gateway-router/skills/init/templates/agents/`. Set up the same roles in this project for this harness. First show me the gateway's model aliases with prices and ask which alias I want for each role, and for the main session. Take the gateway URL and key from my environment, never write the key to a file, and keep the setup out of git.
 
 Your agent needs the gateway URL and a key in its environment, and a harness that can pin a model per subagent or mode. Without pre-tool hooks you get the roles and the loop but not the gates; the ledger and judge also lean on hooks, so the porting section does not cover them. The mode pane is Claude Code only.
 
